@@ -13,6 +13,7 @@ function createWindow() {
         minWidth: 900,
         minHeight: 600,
         title: 'نظام توزيع الأساتذة',
+        icon: path.join(__dirname, 'assets', 'icon.png'),
         backgroundColor: '#ffffff',
         show: false,
         webPreferences: {
@@ -104,12 +105,6 @@ ipcMain.handle('backup-save', async (event, json) => {
     }
 });
 
-ipcMain.handle('backup-open-folder', async () => {
-    const dir = dossierSauvegardes();
-    fs.mkdirSync(dir, { recursive: true });
-    await shell.openPath(dir);
-    return { ok: true, dir };
-});
 
 // Une seule fenêtre de l'app à la fois (évite deux copies des données)
 if (!app.requestSingleInstanceLock()) {

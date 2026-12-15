@@ -19,12 +19,15 @@
     <nav class="navbar">
         <div class="nav-container">
             <div class="nav-logo">
-                <i class="fas fa-graduation-cap"></i>
+                <img src="assets/icon.png" alt="">
                 <span>نظام توزيع الأساتذة</span>
             </div>
             <div class="nav-tabs" id="navTabs">
                 <button class="nav-tab active" data-tab="accueil">
                     <i class="fas fa-home"></i> الصفحة الرئيسية
+                </button>
+                <button class="nav-tab" data-tab="etablissement">
+                    <i class="fas fa-school"></i> المؤسسة
                 </button>
                 <button class="nav-tab" data-tab="professeurs">
                     <i class="fas fa-users"></i> الأساتذة
@@ -59,7 +62,6 @@
                     <h1><i class="fas fa-graduation-cap"></i> نظام توزيع الأساتذة</h1>
                     <p>حل ذكي لمراقبة الامتحانات</p>
                 </div>
-                
                 <div class="features-grid">
                     <div class="feature-card">
                         <div class="feature-icon">
@@ -68,7 +70,6 @@
                         <h3>إدارة الأساتذة</h3>
                         <p>استيراد وإدارة كاملة لقائمة الأساتذة</p>
                     </div>
-                    
                     <div class="feature-card">
                         <div class="feature-icon">
                             <i class="fas fa-cog"></i>
@@ -76,7 +77,6 @@
                         <h3>إعدادات مرنة</h3>
                         <p>تخصيص القاعات، المواد، والقيود</p>
                     </div>
-                    
                     <div class="feature-card">
                         <div class="feature-icon">
                             <i class="fas fa-calendar-times"></i>
@@ -84,7 +84,6 @@
                         <h3>إدارة عدم التوفر</h3>
                         <p>أخذ قيود التوفر بعين الاعتبار</p>
                     </div>
-                    
                     <div class="feature-card">
                         <div class="feature-icon">
                             <i class="fas fa-robot"></i>
@@ -92,7 +91,6 @@
                         <h3>توليد ذكي</h3>
                         <p>خوارزمية محسنة للتوزيع</p>
                     </div>
-                    
                     <div class="feature-card">
                         <div class="feature-icon">
                             <i class="fas fa-clipboard-list"></i>
@@ -100,49 +98,113 @@
                         <h3>نتائج مفصلة</h3>
                         <p>عرض واضح حسب القاعة واليوم</p>
                     </div>
-                    
                     <div class="feature-card">
                         <div class="feature-icon">
-                            <i class="fas fa-file-excel"></i>
+                            <i class="fas fa-file-lines"></i>
                         </div>
-                        <h3>تصدير احترافي</h3>
-                        <p>تصدير إلى ملف إكسل مع تنسيق متقدم</p>
+                        <h3>وثائق جاهزة للطباعة</h3>
+                        <p>استدعاءات وجداول حراسة وملفات Excel و PDF</p>
                     </div>
                 </div>
-                
                 <div class="action-center">
                     <button class="btn btn-primary btn-lg" id="startConfig">
-                        <i class="fas fa-rocket"></i> بدء الإعدادات →
+                        بدء الإعدادات →
                     </button>
                 </div>
 
-                <!-- Sauvegarde / partage des données entre utilisateurs -->
-                <div class="action-center data-share">
-                    <button class="btn btn-success" id="exportDataBtn">
-                        <i class="fas fa-file-export"></i> تصدير جميع البيانات
-                    </button>
-                    <button class="btn btn-primary" id="importDataBtn">
-                        <i class="fas fa-file-import"></i> استيراد البيانات
-                    </button>
-                    <input type="file" id="importDataInput" accept=".json,application/json" style="display:none">
-                    <button class="btn btn-secondary desktop-only" id="openBackupFolderBtn">
-                        <i class="fas fa-folder-open"></i> مجلد النسخ الاحتياطية
-                    </button>
-                    <div class="backup-line desktop-only">
-                        <i class="fas fa-shield-halved"></i>
-                        <span>يتم حفظ نسخة احتياطية تلقائيا عند كل تعديل.</span>
-                        <span id="backupInfo"></span>
-                    </div>
-                </div>
-                
                 <div class="steps-guide">
                     <h3><i class="fas fa-list-ol"></i> خطوات العمل</h3>
                     <ol>
+                        <li>إدخال معلومات المؤسسة (مرة واحدة فقط)</li>
                         <li>استيراد أو إضافة الأساتذة</li>
                         <li>تكوين إعدادات الامتحانات</li>
                         <li>تحديد قيود التوزيع</li>
                         <li>توليد وتصدير النتائج</li>
                     </ol>
+                </div>
+            </div>
+        </section>
+
+        <!-- Onglet Établissement : saisi une seule fois, utilisé par tous les PDF et Excel -->
+        <section id="etablissement" class="tab-content">
+            <div class="card">
+                <div class="card-header card-header-actions">
+                    <div>
+                        <h2><i class="fas fa-school"></i> معلومات المؤسسة</h2>
+                        <p class="card-subtitle">تُدخل مرة واحدة وتظهر تلقائيا في الاستدعاءات وجداول الحراسة وملفات Excel و PDF.</p>
+                    </div>
+                    <span class="save-state" id="etabSaveState">محفوظة تلقائيا</span>
+                </div>
+
+                <div class="etab-layout">
+                    <div class="etab-form" id="etabForm">
+                        <fieldset class="fieldset">
+                            <legend>الهوية الإدارية</legend>
+                            <div class="form-group">
+                                <label for="faculty">الوزارة</label>
+                                <input type="text" id="faculty" class="form-control" value="وزارة التربية الوطنية والتعليم الأولي والرياضة">
+                            </div>
+                            <div class="form-group">
+                                <label for="facultyName">الأكاديمية الجهوية</label>
+                                <input type="text" id="facultyName" class="form-control" value="الأكاديمية الجهوية للتربية والتكوين لجهة الدار البيضاء سطات">
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="universityName">المديرية الإقليمية</label>
+                                    <input type="text" id="universityName" class="form-control" value="المديرية الإقليمية الجديدة">
+                                </div>
+                                <div class="form-group">
+                                    <label for="ecoleName">المؤسسة</label>
+                                    <input type="text" id="ecoleName" class="form-control" value="الثانوية الإعدادية المجاهد العياشي">
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <fieldset class="fieldset">
+                            <legend>السنة والتوقيع</legend>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="academicYear">السنة الدراسية</label>
+                                    <input type="text" id="academicYear" class="form-control" value="2025-2026" placeholder="2025-2026">
+                                </div>
+                                <div class="form-group">
+                                    <label for="etabVille">المدينة (حرر بـ)</label>
+                                    <input type="text" id="etabVille" class="form-control" placeholder="مثال: الجديدة">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="etabDirecteur">صفة الموقع</label>
+                                    <input type="text" id="etabDirecteur" class="form-control" value="مدير المؤسسة">
+                                </div>
+                                <div class="form-group">
+                                    <label for="etabDirecteurNom">اسم المدير <span class="optional">(اختياري)</span></label>
+                                    <input type="text" id="etabDirecteurNom" class="form-control">
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <fieldset class="fieldset">
+                            <legend>شعار المؤسسة</legend>
+                            <div class="logo-picker">
+                                <div class="logo-preview" id="logoPreview"><i class="fas fa-image"></i></div>
+                                <div class="logo-actions">
+                                    <div class="btn-row">
+                                        <button type="button" class="btn btn-secondary" id="chooseLogoBtn">اختيار صورة</button>
+                                        <button type="button" class="btn btn-outline-danger" id="removeLogoBtn" style="display:none">حذف الشعار</button>
+                                    </div>
+                                    <small class="muted">PNG أو JPG. يتم تصغير الصورة تلقائيا.</small>
+                                </div>
+                                <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp" style="display:none">
+                            </div>
+                        </fieldset>
+                    </div>
+
+                    <aside class="etab-apercu">
+                        <div class="apercu-titre">معاينة رأس الوثائق</div>
+                        <div class="doc-preview" id="etabPreview"></div>
+                        <p class="muted apercu-note">هكذا يظهر الرأس في أعلى كل استدعاء وجدول وملف.</p>
+                    </aside>
                 </div>
             </div>
         </section>
@@ -153,64 +215,41 @@
                 <div class="card-header">
                     <h2><i class="fas fa-users"></i> إدارة الأساتذة</h2>
                 </div>
-                
                 <div class="stats-cards">
                     <div class="stat-card">
-                        <div class="stat-icon">
-                            <i class="fas fa-list"></i>
-                        </div>
                         <h3>إجمالي الأساتذة</h3>
                         <p id="totalProfs">0</p>
                     </div>
-                    
                     <div class="stat-card">
-                        <div class="stat-icon">
-                            <i class="fas fa-check-circle"></i>
-                        </div>
                         <h3>متاحون</h3>
                         <p id="availableProfs">0</p>
                     </div>
-                    
                     <div class="stat-card">
-                        <div class="stat-icon">
-                            <i class="fas fa-clock"></i>
-                        </div>
                         <h3>مع عدم التوفر</h3>
                         <p id="unavailableProfs">0</p>
                     </div>
                 </div>
-                
-                <div class="action-buttons">
-                    <button class="btn btn-primary" id="importExcelBtn">
-                        <i class="fas fa-file-import"></i> استيراد من إكسل
-                    </button>
-                    <button class="btn btn-success" id="addProfessorBtn">
-                        <i class="fas fa-user-plus"></i> إضافة أستاذ
-                    </button>
-                    <button class="btn btn-warning" id="editProfessorBtn">
-                        <i class="fas fa-edit"></i> تعديل أستاذ
-                    </button>
-                    <button class="btn btn-danger" id="deleteProfessorBtn">
-                        <i class="fas fa-trash"></i> حذف أستاذ
-                    </button>
-                    <button class="btn btn-primary" id="manageUnavailabilityBtn">
-                        <i class="fas fa-calendar-alt"></i> إدارة عدم التوفر
-                    </button>
-                    <button class="btn btn-primary" id="randomUnavailabilityBtn">
-                        <i class="fas fa-shuffle"></i> عدم توفر عشوائي للجميع
-                    </button>
-                    <button class="btn btn-success" id="extractSubjectsBtn">
-                        <i class="fas fa-book"></i> استخراج المواد
-                    </button>
-                    <button class="btn btn-danger" id="deleteUnavailabilityBtn">
-                        <i class="fas fa-calendar-times"></i> حذف عدم التوفر
-                    </button>
-                    <!-- Dans la section des boutons des professeurs (onglet الأساتذة) -->
-<button id="deleteAllProfessorsBtn" class="btn btn-danger">
-    <i class="fas fa-trash-alt"></i> حذف جميع الأساتذة
-</button>
+                <div class="toolbar">
+                    <div class="toolbar-group">
+                        <span class="toolbar-label">القائمة</span>
+                        <button class="btn btn-primary" id="importExcelBtn">استيراد من Excel</button>
+                        <button class="btn btn-secondary" id="addProfessorBtn">إضافة أستاذ</button>
+                        <button class="btn btn-secondary" id="extractSubjectsBtn">استخراج المواد</button>
+                    </div>
+                    <div class="toolbar-group">
+                        <span class="toolbar-label">الأستاذ المحدد</span>
+                        <button class="btn btn-secondary" id="editProfessorBtn">تعديل</button>
+                        <button class="btn btn-secondary" id="manageUnavailabilityBtn">عدم التوفر</button>
+                        <button class="btn btn-outline-danger" id="deleteUnavailabilityBtn">حذف عدم التوفر</button>
+                        <button class="btn btn-outline-danger" id="deleteProfessorBtn">حذف</button>
+                    </div>
+                    <div class="toolbar-group">
+                        <span class="toolbar-label">جميع الأساتذة</span>
+                        <button class="btn btn-secondary" id="randomUnavailabilityBtn">عدم توفر عشوائي</button>
+                        <button class="btn btn-outline-danger" id="deleteAllProfessorsBtn">حذف الجميع</button>
+                    </div>
                 </div>
-                
+                <p class="hint">انقر على سطر في الجدول لتحديد الأستاذ.</p>
                 <div class="table-container">
                     <table class="data-table" id="professorsTable">
                         <thead>
@@ -236,7 +275,6 @@
                 <div class="card-header">
                     <h2><i class="fas fa-cog"></i> إعدادات الامتحانات</h2>
                 </div>
-                
                 <div class="settings-container">
                     <!-- Type d'examen -->
                     <div class="setting-card">
@@ -246,7 +284,6 @@
                             <input type="text" id="examType" class="form-control" value="امتحان عادي">
                         </div>
                     </div>
-                    
                     <!-- Configuration des salles -->
                     <div class="setting-card">
                         <h3><i class="fas fa-school"></i> إعداد القاعات</h3>
@@ -265,7 +302,6 @@
                             </div>
                         </div>
                     </div>
-                    
                     <!-- Configuration des matières -->
                     <div class="setting-card">
                         <h3><i class="fas fa-book"></i> إعداد المواد</h3>
@@ -274,22 +310,20 @@
                             <div class="input-group">
                                 <input type="number" id="subjectCount" class="form-control" min="0">
                                 <button class="btn btn-primary" id="generateSubjectsForm">
-                                    <i class="fas fa-magic"></i> توليد نموذج المواد
+                                    توليد نموذج المواد
                                 </button>
-                                <button class="btn btn-success" id="fillFromProfessors">
-                                    <i class="fas fa-book"></i> ملء من الأساتذة
+                                <button class="btn btn-secondary" id="fillFromProfessors">
+                                    ملء من الأساتذة
                                 </button>
-                                <button class="btn btn-warning" id="deleteSubjectBtn">
-                                    <i class="fas fa-trash"></i> حذف مادة
+                                <button class="btn btn-outline-danger" id="deleteSubjectBtn">
+                                    حذف مادة
                                 </button>
                             </div>
                         </div>
-                        
                         <div id="subjectsFormContainer">
                             <!-- Le formulaire des matières sera généré ici -->
                         </div>
                     </div>
-                    
                     <!-- Contraintes -->
                     <div class="setting-card">
                         <h3><i class="fas fa-lock"></i> قيود التوزيع</h3>
@@ -297,28 +331,24 @@
                             <div class="checkbox-group">
                                 <input type="checkbox" id="constraint1" checked>
                                 <label for="constraint1">
-                                    <i class="fas fa-check-circle"></i>
                                     الأستاذ لا يراقب مادته الخاصة
                                 </label>
                             </div>
                             <div class="checkbox-group">
                                 <input type="checkbox" id="constraint2" checked>
                                 <label for="constraint2">
-                                    <i class="fas fa-ban"></i>
                                     الأستاذ ليس في نفس القاعة مرتين
                                 </label>
                             </div>
                             <div class="checkbox-group">
                                 <input type="checkbox" id="constraint3" checked>
                                 <label for="constraint3">
-                                    <i class="fas fa-user-friends"></i>
                                     الأستاذ ليس مع نفس المجموعة مرتين
                                 </label>
                             </div>
                             <div class="checkbox-group">
                                 <input type="checkbox" id="constraint4" checked>
                                 <label for="constraint4">
-                                    <i class="fas fa-scale-balanced"></i>
                                     توزيع متوازن: نفس عدد الحراسات تقريبا لكل أستاذ
                                 </label>
                             </div>
@@ -334,26 +364,20 @@
                 <div class="card-header">
                     <h2><i class="fas fa-tasks"></i> نتائج التوزيع</h2>
                 </div>
-                
-                <div class="action-buttons">
-                    <button class="btn btn-primary" id="generateAssignmentsBtn">
-                        <i class="fas fa-cogs"></i> توليد التوزيع
-                    </button>
-                    <button class="btn btn-success" id="exportExcelBtn">
-                        <i class="fas fa-file-export"></i> تصدير التوزيع (Excel / PDF)
-                    </button>
-                    <button class="btn btn-primary" id="convocationBtn">
-                        <i class="fas fa-file-pdf"></i> توليد الاستدعاءات (PDF)
-                    </button>
-                    <button class="btn btn-primary" id="planningBtn">
-                        <i class="fas fa-calendar-week"></i> جدول الحراسة للتعليق (PDF)
-                    </button>
+                <div class="toolbar">
+                    <div class="toolbar-group">
+                        <button class="btn btn-primary btn-lg-soft" id="generateAssignmentsBtn">توليد التوزيع</button>
+                    </div>
+                    <div class="toolbar-group">
+                        <span class="toolbar-label">الوثائق</span>
+                        <button class="btn btn-secondary" id="convocationBtn">الاستدعاءات</button>
+                        <button class="btn btn-secondary" id="planningBtn">جدول الحراسة للتعليق</button>
+                        <button class="btn btn-secondary" id="exportExcelBtn">تصدير التوزيع (Excel / PDF)</button>
+                    </div>
                 </div>
-                
                 <div class="stats-cards" id="assignmentsStats">
                     <!-- Les statistiques seront ajoutées ici -->
                 </div>
-                
                 <div class="table-container">
                     <table class="data-table" id="assignmentsTable">
                         <thead>
@@ -370,7 +394,6 @@
                         </tbody>
                     </table>
                     <p class="info-text" id="editHint" style="display:none">
-                        <i class="fas fa-hand-pointer"></i>
                         انقر على اسم أي أستاذ (أو على خانة فارغة) لتعويضه أو مبادلته، مثلا في حالة غياب.
                     </p>
                 </div>
@@ -381,7 +404,7 @@
                 <div class="card-header card-header-actions">
                     <h2><i class="fas fa-scale-balanced"></i> توازن الحراسات بين الأساتذة</h2>
                     <button class="btn btn-primary" id="rebalanceBtn">
-                        <i class="fas fa-wand-magic-sparkles"></i> موازنة التوزيع
+                        موازنة التوزيع
                     </button>
                 </div>
                 <div id="equitySummary" class="equity-summary"></div>
@@ -408,7 +431,7 @@
     <div id="professorModal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 id="modalTitle">إضافة أستاذ جديد</h3>
+                <h3><i class="fas fa-user"></i> <span id="modalTitle">إضافة أستاذ جديد</span></h3>
                 <button class="close-btn">&times;</button>
             </div>
             <div class="modal-body">
@@ -429,10 +452,10 @@
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="saveProfessorBtn">
-                    <i class="fas fa-save"></i> حفظ
+                    حفظ
                 </button>
-                <button class="btn btn-warning close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                <button class="btn btn-secondary close-btn">
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -442,41 +465,39 @@
     <div id="unavailabilityModal" class="modal">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 id="unavailabilityTitle">إدارة عدم التوفر</h3>
+                <h3><i class="fas fa-calendar-xmark"></i> <span id="unavailabilityTitle">إدارة عدم التوفر</span></h3>
                 <button class="close-btn">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
-                    <label>أيام عدم التوفر (مفصولة بفاصلة):</label>
-                    <textarea id="unavailabilityDays" class="form-control" rows="3" 
-                              placeholder="مثال: 15/12/2024, 16/12/2024, 17/12/2024"></textarea>
+                    <label>أيام عدم التوفر</label>
+                    <div class="date-multi" id="unavailabilityDays"></div>
                 </div>
                 <div class="form-group">
                     <label>فترات عدم التوفر:</label>
                     <div class="checkbox-group">
                         <input type="checkbox" id="morningPeriod">
                         <label for="morningPeriod">
-                            <i class="fas fa-sun"></i> صباح
+                            صباح
                         </label>
                     </div>
                     <div class="checkbox-group">
                         <input type="checkbox" id="eveningPeriod">
                         <label for="eveningPeriod">
-                            <i class="fas fa-moon"></i> مساء
+                            مساء
                         </label>
                     </div>
                 </div>
                 <p class="info-text">
-                    <i class="fas fa-info-circle"></i>
                     الفترات المحددة ستطبق على كل الأيام المذكورة
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="saveUnavailabilityBtn">
-                    <i class="fas fa-check"></i> حفظ
+                    حفظ
                 </button>
-                <button class="btn btn-warning close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                <button class="btn btn-secondary close-btn">
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -500,8 +521,7 @@
                         <input type="radio" name="randomSource" id="randomSourceCustom" value="custom">
                         <label for="randomSourceCustom">قائمة أيام مخصصة</label>
                     </div>
-                    <textarea id="randomCustomDays" class="form-control" rows="2" disabled
-                              placeholder="مثال: 15/12/2024, 16/12/2024, 17/12/2024"></textarea>
+                    <div class="date-multi" id="randomCustomDays"></div>
                 </div>
 
                 <div class="form-row">
@@ -536,16 +556,15 @@
                 </div>
 
                 <p class="info-text">
-                    <i class="fas fa-info-circle"></i>
                     يتم اختيار الأيام بشكل عشوائي ومتوازن، حتى لا يكون عدد كبير من الأساتذة غير متوفرين في نفس الفترة.
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="applyRandomUnavailabilityBtn">
-                    <i class="fas fa-check"></i> تطبيق
+                    تطبيق
                 </button>
                 <button class="btn btn-secondary close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -569,19 +588,18 @@
                     <label for="editShowAll">عرض الأساتذة غير المتاحين أيضا (مع السبب)</label>
                 </div>
                 <p class="info-text">
-                    <i class="fas fa-info-circle"></i>
                     <span>الأساتذة مرتبون من الأقل حراسة إلى الأكثر. اختيار أستاذ يحرس في قاعة أخرى لنفس الحصة يؤدي إلى <b>مبادلة</b> القاعتين.</span>
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="applyEditAssignmentBtn">
-                    <i class="fas fa-check"></i> تطبيق
+                    تطبيق
                 </button>
                 <button class="btn btn-danger" id="removeAssignmentBtn">
-                    <i class="fas fa-user-minus"></i> إزالة من الحراسة
+                    إزالة من الحراسة
                 </button>
                 <button class="btn btn-secondary close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -607,17 +625,20 @@
                     <input type="checkbox" id="planningSignature" checked>
                     <label for="planningSignature">إضافة خانة توقيع المدير</label>
                 </div>
+                <div class="etab-summary">
+                    <div class="etab-summary-text"></div>
+                    <button type="button" class="btn btn-link edit-etab-btn">تعديل معلومات المؤسسة</button>
+                </div>
                 <p class="info-text">
-                    <i class="fas fa-info-circle"></i>
                     <span>صفحة A4 أفقية لكل يوم، مع جميع الحصص والقاعات والحراس، جاهزة للتعليق في قاعة الأساتذة.</span>
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="generatePlanningBtn">
-                    <i class="fas fa-file-pdf"></i> تحميل PDF
+                    تحميل PDF
                 </button>
                 <button class="btn btn-secondary close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -637,7 +658,6 @@
                         <label class="choice-card">
                             <input type="radio" name="convocationMode" value="matiere" checked>
                             <span class="choice-body">
-                                <i class="fas fa-book"></i>
                                 <b>حسب المادة</b>
                                 <small>استدعاء لكل أستاذ يحرس مادة معينة</small>
                             </span>
@@ -645,7 +665,6 @@
                         <label class="choice-card">
                             <input type="radio" name="convocationMode" value="prof">
                             <span class="choice-body">
-                                <i class="fas fa-user"></i>
                                 <b>أستاذ واحد</b>
                                 <small>استدعاء واحد بجميع المواد التي سيحرسها</small>
                             </span>
@@ -653,7 +672,6 @@
                         <label class="choice-card">
                             <input type="radio" name="convocationMode" value="tous">
                             <span class="choice-body">
-                                <i class="fas fa-users"></i>
                                 <b>جميع الأساتذة</b>
                                 <small>كل الاستدعاءات في ملف PDF واحد</small>
                             </span>
@@ -679,10 +697,6 @@
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label for="convocationVille">حرر بـ (المدينة):</label>
-                        <input type="text" id="convocationVille" class="form-control" placeholder="مثال: الجديدة">
-                    </div>
-                    <div class="form-group">
                         <label for="convocationDate">بتاريخ:</label>
                         <input type="date" id="convocationDate" class="form-control">
                     </div>
@@ -694,7 +708,7 @@
                 <div class="numbering-row">
                     <div class="checkbox-group">
                         <input type="checkbox" id="convocationNumeroter" checked>
-                        <label for="convocationNumeroter"><i class="fas fa-hashtag"></i> ترقيم الاستدعاءات تلقائيا، ابتداء من الرقم:</label>
+                        <label for="convocationNumeroter">ترقيم الاستدعاءات تلقائيا، ابتداء من الرقم:</label>
                     </div>
                     <input type="number" id="convocationNumeroDebut" class="form-control" min="1" value="1">
                     <span class="muted" id="convocationNumeroApercu"></span>
@@ -704,72 +718,21 @@
                     <textarea id="convocationNote" class="form-control" rows="2"></textarea>
                 </div>
 
-                <details class="details-box">
-                    <summary><i class="fas fa-school"></i> معلومات المؤسسة (تظهر في رأس الاستدعاء)</summary>
-                    <p class="muted">هذه المعلومات مشتركة مع نافذة التصدير إلى إكسل ويتم حفظها تلقائيا.</p>
-                    <div class="form-group">
-                        <label>شعار المؤسسة (يظهر في الاستدعاءات وجدول الحراسة):</label>
-                        <div class="logo-picker">
-                            <div class="logo-preview" id="logoPreview"><i class="fas fa-image"></i></div>
-                            <div class="logo-actions">
-                                <button type="button" class="btn btn-secondary" id="chooseLogoBtn">
-                                    <i class="fas fa-upload"></i> اختيار صورة
-                                </button>
-                                <button type="button" class="btn btn-danger" id="removeLogoBtn" style="display:none">
-                                    <i class="fas fa-trash"></i> حذف الشعار
-                                </button>
-                                <small class="muted">PNG أو JPG. يتم تصغير الصورة تلقائيا.</small>
-                            </div>
-                            <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp" style="display:none">
-                        </div>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="convDirecteur">صفة الموقع:</label>
-                            <input type="text" id="convDirecteur" class="form-control" value="مدير المؤسسة">
-                        </div>
-                        <div class="form-group">
-                            <label for="convDirecteurNom">اسم المدير (اختياري):</label>
-                            <input type="text" id="convDirecteurNom" class="form-control">
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label for="convMinistere">الوزارة:</label>
-                        <input type="text" id="convMinistere" class="form-control" data-etab="faculty">
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="convAcademie">الأكاديمية:</label>
-                            <input type="text" id="convAcademie" class="form-control" data-etab="facultyName">
-                        </div>
-                        <div class="form-group">
-                            <label for="convDirection">المديرية:</label>
-                            <input type="text" id="convDirection" class="form-control" data-etab="universityName">
-                        </div>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="convEcole">المؤسسة:</label>
-                            <input type="text" id="convEcole" class="form-control" data-etab="ecoleName">
-                        </div>
-                        <div class="form-group">
-                            <label for="convAnnee">السنة الدراسية:</label>
-                            <input type="text" id="convAnnee" class="form-control" data-etab="academicYear">
-                        </div>
-                    </div>
-                </details>
+                <div class="etab-summary">
+                    <div class="etab-summary-text"></div>
+                    <button type="button" class="btn btn-link edit-etab-btn">تعديل معلومات المؤسسة</button>
+                </div>
 
                 <p class="info-text" id="convocationInfo">
-                    <i class="fas fa-info-circle"></i>
                     <span></span>
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="generateConvocationBtn">
-                    <i class="fas fa-file-pdf"></i> تحميل PDF
+                    تحميل PDF
                 </button>
                 <button class="btn btn-secondary close-btn">
-                    <i class="fas fa-times"></i> إلغاء
+                    إلغاء
                 </button>
             </div>
         </div>
@@ -779,7 +742,7 @@
     <div id="subjectsExtractModal" class="modal">
         <div class="modal-content large-modal">
             <div class="modal-header">
-                <h3>المواد المستخرجة من الأساتذة</h3>
+                <h3><i class="fas fa-book"></i> المواد المستخرجة من الأساتذة</h3>
                 <button class="close-btn">&times;</button>
             </div>
             <div class="modal-body">
@@ -798,19 +761,18 @@
                     </table>
                 </div>
                 <p class="info-text">
-                    <i class="fas fa-mouse-pointer"></i>
                     انقر على مادة لتحديدها/إلغاء تحديدها
                 </p>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-success" id="useSelectedSubjectsBtn">
-                    <i class="fas fa-check"></i> استخدام المواد المحددة
+                    استخدام المواد المحددة
                 </button>
-                <button class="btn btn-warning" id="deleteSelectedSubjectsBtn">
-                    <i class="fas fa-trash"></i> حذف المواد المحددة
+                <button class="btn btn-outline-danger" id="deleteSelectedSubjectsBtn">
+                    حذف المواد المحددة
                 </button>
-                <button class="btn btn-warning close-btn">
-                    <i class="fas fa-times"></i> إغلاق
+                <button class="btn btn-secondary close-btn">
+                    إغلاق
                 </button>
             </div>
         </div>
@@ -830,7 +792,6 @@
                     <label class="choice-card selected">
                         <input type="radio" name="exportScope" value="tous" checked>
                         <span class="choice-body">
-                            <i class="fas fa-layer-group"></i>
                             <b>جميع المواد</b>
                             <small>ملف واحد: ملخص + جدول لكل مادة + الأساتذة غير الموزعين</small>
                         </span>
@@ -838,7 +799,6 @@
                     <label class="choice-card">
                         <input type="radio" name="exportScope" value="matiere">
                         <span class="choice-body">
-                            <i class="fas fa-book"></i>
                             <b>مادة واحدة</b>
                             <small>جدول الحراسة لمادة معينة مع الأساتذة غير الموزعين عليها</small>
                         </span>
@@ -866,50 +826,24 @@
                 </div>
             </div>
 
-            <details class="details-box">
-                <summary><i class="fas fa-school"></i> معلومات المؤسسة (رأس الصفحة)</summary>
-                <form id="excelConfigForm">
-                    <div class="form-group">
-                        <label for="faculty">الوزارة</label>
-                        <input type="text" id="faculty" class="form-control" value="وزارة التربية الوطنية والتعليم الأولي والرياضة">
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="facultyName">الأكاديمية</label>
-                            <input type="text" id="facultyName" class="form-control" value="الأكاديمية الجهوية للتربية والتكوين لجهة الدار البيضاء سطات">
-                        </div>
-                        <div class="form-group">
-                            <label for="universityName">المديرية</label>
-                            <input type="text" id="universityName" class="form-control" value="المديرية الإقليمية الجديدة">
-                        </div>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group">
-                            <label for="ecoleName">المؤسسة</label>
-                            <input type="text" id="ecoleName" class="form-control" value="الثانوية الإعدادية المجاهد العياشي">
-                        </div>
-                        <div class="form-group">
-                            <label for="academicYear">السنة الدراسية</label>
-                            <input type="text" id="academicYear" class="form-control" value="2025-2026">
-                        </div>
-                    </div>
-                </form>
-            </details>
+            <div class="etab-summary">
+                    <div class="etab-summary-text"></div>
+                    <button type="button" class="btn btn-link edit-etab-btn">تعديل معلومات المؤسسة</button>
+                </div>
 
             <p class="info-text" id="exportInfo">
-                <i class="fas fa-info-circle"></i>
                 <span></span>
             </p>
         </div>
         <div class="modal-footer">
             <button class="btn btn-success" id="generateExcelBtn">
-                <i class="fas fa-file-excel"></i> تحميل Excel
+                تحميل Excel
             </button>
             <button class="btn btn-primary" id="generateExportPdfBtn">
-                <i class="fas fa-file-pdf"></i> تحميل PDF
+                تحميل PDF
             </button>
             <button class="btn btn-secondary close-btn">
-                <i class="fas fa-times"></i> إلغاء
+                إلغاء
             </button>
         </div>
     </div>

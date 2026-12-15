@@ -1,3 +1,91 @@
+// Champ « plusieurs dates » : un calendrier, un bouton Ajouter, et les dates choisies en étiquettes.
+// Les dates sont gardées au format de l'app : JJ/MM/AAAA.
+class ChampDates {
+    constructor(conteneur, options = {}) {
+        this.conteneur = conteneur;
+        this.suggestions = options.suggestions || (() => []);
+        this.liste = [];
+        conteneur.innerHTML = `
+            <div class="date-multi-saisie">
+                <input type="date" class="form-control date-multi-input">
+                <button type="button" class="btn btn-secondary date-multi-ajouter">إضافة</button>
+            </div>
+            <div class="date-multi-suggestions"></div>
+            <div class="date-multi-liste"></div>`;
+        this.input = conteneur.querySelector('.date-multi-input');
+        this.input.addEventListener('change', () => this.ajouterDepuisCalendrier());
+        conteneur.querySelector('.date-multi-ajouter').addEventListener('click', () => this.ajouterDepuisCalendrier());
+        conteneur.addEventListener('click', (e) => {
+            const retirer = e.target.closest('[data-retirer]');
+            if (retirer) { this.retirer(retirer.dataset.retirer); return; }
+            const sugg = e.target.closest('[data-suggestion]');
+            if (sugg) this.basculer(sugg.dataset.suggestion);
+        });
+    }
+
+    static cle(txt) {
+        const m = String(txt).trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+        return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : String(txt).trim();
+    }
+
+    static texte(iso) {
+        const [a, m, j] = iso.split('-');
+        return `${j}/${m}/${a}`;
+    }
+
+    ajouterDepuisCalendrier() {
+        if (!this.input.value) return;
+        this.ajouter(ChampDates.texte(this.input.value));
+        this.input.value = '';
+    }
+
+    ajouter(txt) {
+        const cle = ChampDates.cle(txt);
+        if (!this.liste.some(d => ChampDates.cle(d) === cle)) this.liste.push(ChampDates.texte(cle).includes('undefined') ? txt : ChampDates.texte(cle));
+        this.afficher();
+    }
+
+    retirer(txt) {
+        const cle = ChampDates.cle(txt);
+        this.liste = this.liste.filter(d => ChampDates.cle(d) !== cle);
+        this.afficher();
+    }
+
+    basculer(txt) {
+        const cle = ChampDates.cle(txt);
+        if (this.liste.some(d => ChampDates.cle(d) === cle)) this.retirer(txt); else this.ajouter(txt);
+    }
+
+    definir(dates) {
+        this.liste = [];
+        (dates || []).forEach(d => this.ajouter(d));
+        this.afficher();
+    }
+
+    dates() {
+        return [...this.liste];
+    }
+
+    desactiver(oui) {
+        this.conteneur.classList.toggle('disabled', !!oui);
+        this.conteneur.querySelectorAll('input, button').forEach(el => { el.disabled = !!oui; });
+    }
+
+    afficher() {
+        const echapper = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const choisies = new Set(this.liste.map(d => ChampDates.cle(d)));
+        this.liste.sort((a, b) => ChampDates.cle(a).localeCompare(ChampDates.cle(b)));
+        const sugg = [...new Set(this.suggestions().map(d => ChampDates.cle(d)))].sort();
+        this.conteneur.querySelector('.date-multi-suggestions').innerHTML = sugg.length
+            ? `<span class="muted">أيام الامتحانات:</span>` + sugg.map(c =>
+                `<button type="button" class="date-sugg${choisies.has(c) ? ' active' : ''}" data-suggestion="${ChampDates.texte(c)}">${ChampDates.texte(c)}</button>`).join('')
+            : '';
+        this.conteneur.querySelector('.date-multi-liste').innerHTML = this.liste.length
+            ? this.liste.map(d => `<span class="date-chip">${echapper(d)}<button type="button" data-retirer="${echapper(d)}" aria-label="حذف">×</button></span>`).join('')
+            : '<span class="muted">لم يتم اختيار أي يوم بعد.</span>';
+    }
+}
+
 class ApplicationAffectation {
     constructor() {
         this.professeurs = [];
@@ -14,6 +102,9 @@ class ApplicationAffectation {
     }
 
     init() {
+        const joursExamens = () => this.joursExamens().map(j => j.date);
+        this.joursIndispo = new ChampDates(document.getElementById('unavailabilityDays'), { suggestions: joursExamens });
+        this.joursAleatoires = new ChampDates(document.getElementById('randomCustomDays'), { suggestions: joursExamens });
         this.bindEvents();
         this.chargerEtablissement();
         this.loadFromLocalStorage();
@@ -24,7 +115,7 @@ class ApplicationAffectation {
     bindEvents() {
         // Navigation
         document.querySelectorAll('.nav-tab').forEach(tab => {
-            tab.addEventListener('click', (e) => this.switchTab(e.target.dataset.tab));
+            tab.addEventListener('click', (e) => this.switchTab(e.currentTarget.dataset.tab));
         });
 
         document.getElementById('mobileMenuBtn').addEventListener('click', () => {
@@ -36,13 +127,6 @@ class ApplicationAffectation {
             this.switchTab('professeurs');
         });
 
-        // Export / import de toutes les données (partage entre utilisateurs)
-        document.getElementById('exportDataBtn').addEventListener('click', () => this.exporterDonnees());
-        document.getElementById('importDataBtn').addEventListener('click', () => {
-            document.getElementById('importDataInput').click();
-        });
-        document.getElementById('importDataInput').addEventListener('change', (e) => this.importerDonnees(e));
-
         // Boutons Professeurs
         document.getElementById('importExcelBtn').addEventListener('click', () => this.importerExcel());
         document.getElementById('addProfessorBtn').addEventListener('click', () => this.showProfessorModal());
@@ -52,13 +136,6 @@ class ApplicationAffectation {
         document.getElementById('manageUnavailabilityBtn').addEventListener('click', () => this.gererIndisponibilites());
         document.getElementById('deleteUnavailabilityBtn').addEventListener('click', () => this.supprimerIndisponibilite());
 
-        // Sauvegarde automatique (uniquement dans l'application desktop)
-        if (!window.desktop) {
-            document.querySelectorAll('.desktop-only').forEach(el => { el.style.display = 'none'; });
-        }
-        document.getElementById('openBackupFolderBtn').addEventListener('click', () => {
-            if (window.desktop && window.desktop.openBackupFolder) window.desktop.openBackupFolder();
-        });
         // Les réglages (salles, réserve, contraintes) sont mémorisés dès qu'ils changent
         ['examType', 'roomCount', 'profsPerRoom', 'reserveCount', 'constraint1', 'constraint2', 'constraint3', 'constraint4']
             .forEach(id => document.getElementById(id).addEventListener('change', () => this.saveToLocalStorage()));
@@ -115,14 +192,19 @@ class ApplicationAffectation {
         document.querySelectorAll('input[name="convocationMode"], #convocationMatiere, #convocationProf, #convocationTousType')
             .forEach(el => el.addEventListener('change', () => this.majConvocationUI()));
 
-        // Infos de l'établissement : sauvegarde automatique (fenêtre Excel + fenêtre convocations)
-        ['faculty', 'facultyName', 'universityName', 'ecoleName', 'academicYear'].forEach(id => {
-            document.getElementById(id).addEventListener('change', () => this.sauverEtablissement());
+        // Infos de l'établissement : saisies une fois dans l'onglet « المؤسسة », sauvegardées en direct
+        document.querySelectorAll('#etabForm input[type="text"]').forEach(input => {
+            input.addEventListener('input', () => {
+                this.majApercuEtablissement();
+                clearTimeout(this._minuterieEtab);
+                this._minuterieEtab = setTimeout(() => this.sauverEtablissement(), 600);
+            });
         });
-        document.querySelectorAll('#convocationModal [data-etab]').forEach(input => {
-            input.addEventListener('change', () => {
-                document.getElementById(input.dataset.etab).value = input.value;
-                this.sauverEtablissement();
+        // Depuis une fenêtre de document : aller modifier les infos de l'établissement
+        document.querySelectorAll('.edit-etab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.modal.active').forEach(m => m.classList.remove('active'));
+                this.switchTab('etablissement');
             });
         });
 
@@ -134,8 +216,7 @@ class ApplicationAffectation {
         });
         document.querySelectorAll('input[name="randomSource"]').forEach(r => {
             r.addEventListener('change', () => {
-                document.getElementById('randomCustomDays').disabled =
-                    document.getElementById('randomSourceCustom').checked === false;
+                this.joursAleatoires.desactiver(!document.getElementById('randomSourceCustom').checked);
             });
         });
         document.getElementById('extractSubjectsBtn').addEventListener('click', () => this.extraireMatieres());
@@ -213,6 +294,7 @@ class ApplicationAffectation {
     getTabName(tabId) {
         const names = {
             'accueil': 'الصفحة الرئيسية',
+            'etablissement': 'معلومات المؤسسة',
             'professeurs': 'الأساتذة',
             'parametres': 'الإعدادات',
             'affectations': 'التوزيع'
@@ -221,6 +303,7 @@ class ApplicationAffectation {
     }
 
     showModal(modalId) {
+        this.majApercuEtablissement();
         document.getElementById(modalId).classList.add('active');
     }
 
@@ -394,13 +477,14 @@ class ApplicationAffectation {
             info.textContent = `(${jours.length} يوم • ${nbFenetres} فترة)`;
             optExams.disabled = false;
             optExams.checked = true;
-            document.getElementById('randomCustomDays').disabled = true;
+            this.joursAleatoires.desactiver(true);
         } else {
             info.textContent = '(لم يتم تحديد مواد بعد)';
             optExams.disabled = true;
             document.getElementById('randomSourceCustom').checked = true;
-            document.getElementById('randomCustomDays').disabled = false;
+            this.joursAleatoires.desactiver(false);
         }
+        this.joursAleatoires.afficher();
         this.showModal('randomUnavailabilityModal');
     }
 
@@ -421,9 +505,8 @@ class ApplicationAffectation {
         if (source === 'exams') {
             jours = this.joursExamens();
         } else {
-            const texte = document.getElementById('randomCustomDays').value;
             const vus = new Set();
-            jours = texte.split(/[,،\n]/).map(j => j.trim()).filter(j => j).filter(j => {
+            jours = this.joursAleatoires.dates().filter(j => {
                 const cle = this.normaliserDate(j);
                 if (vus.has(cle)) return false;
                 vus.add(cle);
@@ -523,11 +606,11 @@ class ApplicationAffectation {
             universityName: val('universityName'), // المديرية
             ecoleName: val('ecoleName'),         // المؤسسة
             academicYear: val('academicYear'),   // السنة الدراسية
-            ville: val('convocationVille'),
+            ville: val('etabVille'),
             avance: val('convocationAvance'),
             note: document.getElementById('convocationNote')?.value || '',
-            directeur: val('convDirecteur'),
-            directeurNom: val('convDirecteurNom'),
+            directeur: val('etabDirecteur'),
+            directeurNom: val('etabDirecteurNom'),
             logo: this.logo || '',                       // image en data URL
             numeroter: !!document.getElementById('convocationNumeroter')?.checked,
             numeroDebut: val('convocationNumeroDebut')   // prochain numéro de convocation
@@ -537,6 +620,29 @@ class ApplicationAffectation {
     sauverEtablissement() {
         localStorage.setItem('affectation_etablissement', JSON.stringify(this.lireEtablissement()));
         this.planifierSauvegarde();
+        this.majApercuEtablissement();
+        const etat = document.getElementById('etabSaveState');
+        if (etat) {
+            etat.textContent = 'تم الحفظ';
+            etat.classList.add('flash');
+            clearTimeout(this._minuterieEtat);
+            this._minuterieEtat = setTimeout(() => { etat.textContent = 'محفوظة تلقائيا'; etat.classList.remove('flash'); }, 1500);
+        }
+    }
+
+    // Aperçu de l'en-tête des documents (onglet « المؤسسة ») et résumé dans les fenêtres de documents
+    majApercuEtablissement() {
+        const etab = this.lireEtablissement();
+        const apercu = document.getElementById('etabPreview');
+        if (apercu) apercu.innerHTML = this.enteteDocument(etab);
+        const e = t => this.echapper(t);
+        const manque = !etab.ecoleName || !etab.academicYear;
+        document.querySelectorAll('.etab-summary').forEach(box => {
+            box.classList.toggle('incomplet', manque);
+            box.querySelector('.etab-summary-text').innerHTML = manque
+                ? 'معلومات المؤسسة غير مكتملة (اسم المؤسسة أو السنة الدراسية).'
+                : `<span class="muted">رأس الوثائق:</span> <b>${e(etab.ecoleName)}</b> • ${e(etab.academicYear)}${etab.logo ? ' • مع الشعار' : ''}`;
+        });
     }
 
     chargerEtablissement(data) {
@@ -544,12 +650,12 @@ class ApplicationAffectation {
         if (!etab) {
             try { etab = JSON.parse(localStorage.getItem('affectation_etablissement')); } catch (e) { etab = null; }
         }
-        if (!etab) return;
+        if (!etab) { this.majApercuEtablissement(); return; }
         const ids = {
             faculty: 'faculty', facultyName: 'facultyName', universityName: 'universityName',
-            ecoleName: 'ecoleName', academicYear: 'academicYear', ville: 'convocationVille',
-            avance: 'convocationAvance', note: 'convocationNote', directeur: 'convDirecteur',
-            directeurNom: 'convDirecteurNom', numeroDebut: 'convocationNumeroDebut'
+            ecoleName: 'ecoleName', academicYear: 'academicYear', ville: 'etabVille',
+            avance: 'convocationAvance', note: 'convocationNote', directeur: 'etabDirecteur',
+            directeurNom: 'etabDirecteurNom', numeroDebut: 'convocationNumeroDebut'
         };
         Object.entries(ids).forEach(([cle, id]) => {
             const el = document.getElementById(id);
@@ -558,6 +664,7 @@ class ApplicationAffectation {
         if (typeof etab.numeroter === 'boolean') document.getElementById('convocationNumeroter').checked = etab.numeroter;
         this.logo = etab.logo || '';
         this.afficherLogo();
+        this.majApercuEtablissement();
     }
 
     // ---------- Logo ----------
@@ -694,10 +801,6 @@ class ApplicationAffectation {
             return `<option value="${this.echapper(p)}">${this.echapper(p)} (${n} حصة)</option>`;
         }).join('');
 
-        // Recopier les infos de l'établissement depuis la fenêtre Excel
-        document.querySelectorAll('#convocationModal [data-etab]').forEach(input => {
-            input.value = document.getElementById(input.dataset.etab).value;
-        });
         const dateInput = document.getElementById('convocationDate');
         if (!dateInput.value) {
             const d = new Date();
@@ -852,14 +955,16 @@ class ApplicationAffectation {
         const page = ({ professeur, seances }, indexPage) => {
             const prof = infoProf(professeur);
             const numero = etab.numeroter ? String(numeroDebut + indexPage).padStart(3, '0') : '';
+            // Plus il y a de séances, plus la mise en page se resserre ; au-delà, la suite passe en page 2
+            const densite = seances.length > 10 ? ' tres-compact' : (seances.length > 5 ? ' compact' : '');
             const lignes = seances.map((s, i) => `
                 <tr>
                     <td class="c">${i + 1}</td>
                     <td><b>${e(s.matiere)}</b></td>
                     <td class="nowrap">${s.jour ? `<span class="jour">${e(s.jour)}</span> ` : ''}${e(s.date)}</td>
                     <td class="c ltr nowrap">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</td>
-                    <td class="c">${s.reserve ? '<span class="badge-res">احتياطي</span>' : e(s.salle)}</td>
-                    <td class="small">${s.collegues.length ? s.collegues.map(e).join('<br>') : '—'}</td>
+                    <td class="c nowrap">${s.reserve ? '<span class="badge-res">احتياطي</span>' : e(s.salle)}</td>
+                    <td class="small">${s.collegues.length ? s.collegues.map(e).join(seances.length > 5 ? '، ' : '<br>') : '—'}</td>
                 </tr>`).join('');
 
             const consignes = [
@@ -875,7 +980,7 @@ class ApplicationAffectation {
             if (etab.note.trim()) consignes.push(e(etab.note.trim()).replace(/\n/g, '<br>'));
 
             return `
-            <section class="page">
+            <section class="page${densite}">
                 ${this.enteteDocument(etab, numero ? `<b><bdi dir="ltr">${numero}</bdi></b>` : '............')}
 
                 <div class="titre">
@@ -900,12 +1005,12 @@ class ApplicationAffectation {
                 <table class="seances">
                     <thead>
                         <tr>
-                            <th class="c" style="width:7%">ر.ت</th>
-                            <th style="width:20%">المادة</th>
-                            <th style="width:22%">التاريخ</th>
-                            <th class="c" style="width:18%">التوقيت</th>
-                            <th class="c" style="width:12%">القاعة</th>
-                            <th style="width:21%">زملاء الحراسة</th>
+                            <th class="c" style="width:5%">ر.ت</th>
+                            <th style="width:21%">المادة</th>
+                            <th style="width:21%">التاريخ</th>
+                            <th class="c" style="width:15%">التوقيت</th>
+                            <th class="c" style="width:11%">القاعة</th>
+                            <th style="width:27%">زملاء الحراسة</th>
                         </tr>
                     </thead>
                     <tbody>${lignes}</tbody>
@@ -948,8 +1053,14 @@ class ApplicationAffectation {
     html, body { background: #fff; }
     body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; color: #1d2939; font-size: 12.5pt; line-height: 1.7;
            -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    /* Une convocation = une page A4 */
     .page { width: 210mm; height: 297mm; padding: 14mm 16mm 12mm; display: flex; flex-direction: column;
             page-break-after: always; break-after: page; overflow: hidden; position: relative; }
+    /* Très nombreuses séances : la convocation continue sur la page suivante au lieu d'être coupée
+       (marges et en-tête du tableau répétés) */
+    .page.suite { height: auto; overflow: visible; display: block;
+                  box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    .suite .pied { margin-top: 6mm; }
     .page:last-child { page-break-after: auto; break-after: auto; }
     .page::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 5mm; background: #14325c;
                     border-bottom: 1.2mm solid #c9a227; }
@@ -989,6 +1100,9 @@ class ApplicationAffectation {
     .badge-res { display: inline-block; padding: 0 3mm; border-radius: 999px; background: #fdf3e2; color: #a46200;
                  border: 1px solid #f0d9a8; font-size: 9.5pt; font-weight: 600; }
 
+    .seances thead { display: table-header-group; }
+    .seances tr { break-inside: avoid; page-break-inside: avoid; }
+    .consignes, .pied { break-inside: avoid; page-break-inside: avoid; }
     .consignes { border: 1px dashed #98a2b3; border-radius: 6px; padding: 3mm 6mm; font-size: 10.5pt; }
     .consignes-titre { font-weight: 700; color: #14325c; margin-bottom: 1mm; }
     .consignes ul { padding-right: 5mm; }
@@ -1002,10 +1116,52 @@ class ApplicationAffectation {
     .signature .nom-dir { font-size: 11pt; }
     .signature .zone { margin-top: 2mm; height: 30mm; border: 1px solid #d0d5dd; border-radius: 6px;
                        color: #98a2b3; font-size: 9pt; padding-top: 22mm; }
+
+    /* 6 à 10 séances */
+    .compact .titre { margin: 5mm 0 4mm; }
+    .compact .titre h1 { font-size: 24pt; }
+    .compact .destinataire { padding: 3mm 5mm; }
+    .compact .texte { margin: 3mm 0 2mm; line-height: 1.6; }
+    .compact table.seances { font-size: 10pt; }
+    .compact .seances th, .compact .seances td { padding: 1.4mm 2.5mm; }
+    .compact .seances td { line-height: 1.4; }
+    .compact .consignes { padding: 2mm 5mm; font-size: 9.5pt; line-height: 1.55; }
+    .compact .accuse .zone { height: 10mm; }
+    .compact .signature .zone { height: 24mm; padding-top: 17mm; }
+    /* plus de 10 séances */
+    .tres-compact { padding-top: 11mm; padding-bottom: 9mm; }
+    .tres-compact .entete { margin-top: 2mm; padding-bottom: 2.5mm; }
+    .tres-compact .inst, .tres-compact .meta { font-size: 9pt; line-height: 1.45; }
+    .tres-compact .entete .logo img { max-height: 18mm; }
+    .tres-compact .titre { margin: 3mm 0 2.5mm; }
+    .tres-compact .titre h1 { font-size: 20pt; }
+    .tres-compact .sous-titre { font-size: 10.5pt; margin-top: 1mm; }
+    .tres-compact .destinataire { padding: 2mm 5mm; line-height: 1.5; }
+    .tres-compact .destinataire .nom { font-size: 13pt; }
+    .tres-compact .texte { margin: 2mm 0 2mm; font-size: 11pt; line-height: 1.5; }
+    .tres-compact table.seances { font-size: 9.5pt; margin-bottom: 3mm; }
+    .tres-compact .seances th, .tres-compact .seances td { padding: 1mm 2mm; line-height: 1.35; }
+    .tres-compact .seances .small { font-size: 8.5pt; line-height: 1.3; }
+    .tres-compact .consignes { padding: 1.5mm 5mm; font-size: 9pt; line-height: 1.45; }
+    .tres-compact .accuse { margin-top: 3mm; }
+    .tres-compact .accuse .zone { height: 9mm; }
+    .tres-compact .signature .zone { height: 22mm; padding-top: 15mm; }
 </style>
 </head>
 <body>
 ${pages.map((p, i) => page(p, i)).join('\n')}
+<script>
+    // Ajustement à la hauteur réelle : si une convocation dépasse la page, elle se resserre
+    // (compact, puis très compact) ; si elle dépasse encore, elle continue sur la page suivante.
+    document.fonts.ready.then(() => document.querySelectorAll('.page').forEach(p => {
+        const deborde = () => p.scrollHeight > p.clientHeight + 1;
+        for (const niveau of ['compact', 'tres-compact']) {
+            if (!deborde() || p.classList.contains('tres-compact')) break;
+            if (!p.classList.contains(niveau)) { p.classList.remove('compact'); p.classList.add(niveau); }
+        }
+        if (deborde()) p.classList.add('suite');
+    }));
+</script>
 </body>
 </html>`;
     }
@@ -1181,73 +1337,6 @@ ${jours.map(page).join('\n')}
 </html>`;
     }
 
-    // ========== EXPORT / IMPORT DE TOUTES LES DONNÉES ==========
-
-    exporterDonnees() {
-        const data = this.donneesCompletes();
-        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `affectations_${new Date().toISOString().slice(0, 10)}.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        this.updateStatus('تم تصدير جميع البيانات');
-    }
-
-    importerDonnees(event) {
-        const input = event.target;
-        const file = input.files && input.files[0];
-        input.value = ''; // permet de réimporter le même fichier
-        if (!file) return;
-
-        const reader = new FileReader();
-        reader.onload = () => {
-            let data;
-            try {
-                data = JSON.parse(reader.result);
-            } catch (err) {
-                Swal.fire('خطأ', 'الملف غير صالح', 'error');
-                return;
-            }
-            if (!data || data.application !== 'affectation_app' || !Array.isArray(data.professeurs)) {
-                Swal.fire('خطأ', 'هذا الملف ليس ملف بيانات هذا التطبيق', 'error');
-                return;
-            }
-
-            Swal.fire({
-                title: 'استيراد البيانات',
-                html: `سيتم استبدال البيانات الحالية بـ ${data.professeurs.length} أستاذ.<br>هل تريد المتابعة؟`,
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonText: 'نعم، استيراد',
-                cancelButtonText: 'إلغاء'
-            }).then((result) => {
-                if (!result.isConfirmed) return;
-                this.professeurs = data.professeurs || [];
-                this.matieres = data.matieres || [];
-                this.affectations = data.affectations || [];
-                this.reserves = data.reserves || [];
-                this.type_examen = data.type_examen || "امتحان عادي";
-                this.saveToLocalStorage();
-                if (data.parametres) {
-                    // Garder les réglages du fichier importé (pas ceux de l'écran actuel)
-                    const stocke = JSON.parse(localStorage.getItem("affectation_app"));
-                    stocke.parametres = data.parametres;
-                    localStorage.setItem("affectation_app", JSON.stringify(stocke));
-                }
-                if (data.etablissement) {
-                    localStorage.setItem('affectation_etablissement', JSON.stringify(data.etablissement));
-                }
-                // Recharger pour que tous les onglets affichent les nouvelles données
-                location.reload();
-            });
-        };
-        reader.readAsText(file);
-    }
-
     // ========== GESTION DES PROFESSEURS ==========
 
     afficherProfesseurs() {
@@ -1385,7 +1474,6 @@ ${jours.map(page).join('\n')}
                         ⚠️ سيتم حذف ${this.professeurs.length} أستاذ من القائمة!
                     </p>
                     <p style="margin-top: 15px; color: #666;">
-                        <i class="fas fa-info-circle"></i>
                         هذه العملية لا يمكن التراجع عنها.
                     </p>
                 </div>
@@ -1436,12 +1524,12 @@ ${jours.map(page).join('\n')}
         
         if (professeur.indisponibilites && professeur.indisponibilites.length > 0) {
             const jours = [...new Set(professeur.indisponibilites.map(([jour]) => jour))];
-            document.getElementById('unavailabilityDays').value = jours.join(', ');
+            this.joursIndispo.definir(jours);
             const periodes = [...new Set(professeur.indisponibilites.map(([, periode]) => periode))];
             document.getElementById('morningPeriod').checked = periodes.includes('matin');
             document.getElementById('eveningPeriod').checked = periodes.includes('soir');
         } else {
-            document.getElementById('unavailabilityDays').value = '';
+            this.joursIndispo.definir([]);
             document.getElementById('morningPeriod').checked = false;
             document.getElementById('eveningPeriod').checked = false;
         }
@@ -1450,12 +1538,12 @@ ${jours.map(page).join('\n')}
     }
 
     saveUnavailability() {
-        const joursText = document.getElementById('unavailabilityDays').value.trim();
+        const jours = this.joursIndispo.dates();
         const matin = document.getElementById('morningPeriod').checked;
         const soir = document.getElementById('eveningPeriod').checked;
         
-        if (!joursText) {
-            Swal.fire('خطأ', 'يرجى إدخال أيام عدم التوفر', 'error');
+        if (jours.length === 0) {
+            Swal.fire('خطأ', 'يرجى اختيار يوم واحد على الأقل من التقويم', 'error');
             return;
         }
         if (!matin && !soir) {
@@ -1463,7 +1551,6 @@ ${jours.map(page).join('\n')}
             return;
         }
         
-        const jours = joursText.split(',').map(j => j.trim()).filter(j => j);
         const indisponibilites = [];
         jours.forEach(jour => {
             if (matin) indisponibilites.push([jour, 'matin']);
@@ -1500,7 +1587,6 @@ ${jours.map(page).join('\n')}
                             <div class="checkbox-group" style="margin-bottom: 10px;">
                                 <input type="checkbox" id="indispo_${index}" value="${index}">
                                 <label for="indispo_${index}" style="color: black; font-weight: normal;">
-                                    <i class="fas fa-calendar-day"></i>
                                     ${jour} - ${periode === 'matin' ? 'صباح' : 'مساء'}
                                 </label>
                             </div>
@@ -1602,12 +1688,12 @@ ${jours.map(page).join('\n')}
                                     <div style="margin-top: 20px;">
                                         <button id="ajouterBtn" class="swal2-confirm swal2-styled" 
                                                 style="background-color: #28a745; margin: 5px; width: 200px;">
-                                            <i class="fas fa-plus"></i> إضافة إلى القائمة الحالية
+                                            إضافة إلى القائمة الحالية
                                         </button>
                                         <br>
                                         <button id="remplacerBtn" class="swal2-confirm swal2-styled" 
                                                 style="background-color: #dc3545; margin: 5px; width: 200px;">
-                                            <i class="fas fa-sync-alt"></i> استبدال القائمة الحالية
+                                            استبدال القائمة الحالية
                                         </button>
                                     </div>
                                 </div>
@@ -2340,9 +2426,9 @@ ${jours.map(page).join('\n')}
             const noms = reserves.map(x =>
                 `<span class="chip cell-prof" data-type="reserve" data-index="${x.i}">${e(x.r.professeur)}</span>`).join('');
             tr.innerHTML = `<td colspan="${nbrProfsSalle + 3}">
-                    <span class="reserve-label"><i class="fas fa-user-shield"></i> الاحتياط — ${e(matiere)}:</span>
+                    <span class="reserve-label">الاحتياط — ${e(matiere)}:</span>
                     ${noms || '<span class="muted">لا يوجد</span>'}
-                    <span class="chip chip-add cell-prof" data-type="reserve-vide" data-matiere="${e(matiere)}"><i class="fas fa-plus"></i> إضافة</span>
+                    <span class="chip chip-add cell-prof" data-type="reserve-vide" data-matiere="${e(matiere)}">+ إضافة</span>
                 </td>`;
             tbody.appendChild(tr);
         });
@@ -2370,7 +2456,6 @@ ${jours.map(page).join('\n')}
             <div class="eq-item"><span>الأقل</span><b>${min}</b></div>
             <div class="eq-item"><span>الأكثر</span><b>${max}</b></div>
             <div class="eq-verdict ${ecart <= 1 ? 'ok' : 'warn'}">
-                <i class="fas ${ecart <= 1 ? 'fa-circle-check' : 'fa-triangle-exclamation'}"></i>
                 ${ecart <= 1 ? 'التوزيع متوازن' : `فرق ${ecart} حراسات بين الأساتذة — يمكنك الضغط على «موازنة التوزيع»`}
             </div>`;
 
@@ -2577,7 +2662,6 @@ ${jours.map(page).join('\n')}
             const card = document.createElement('div');
             card.className = 'stat-card';
             card.innerHTML = `
-                <div class="stat-icon"><i class="${stat.icon}"></i></div>
                 <h3>${stat.title}</h3>
                 <p>${stat.value}</p>
             `;
@@ -2642,7 +2726,7 @@ ${jours.map(page).join('\n')}
         Object.entries(matieresNonAffectes).forEach(([matiere, profs]) => {
             const matiereRow = document.createElement('tr');
             matiereRow.className = 'matiere-header-row';
-            matiereRow.innerHTML = `<td colspan="5" class="group-title"><i class="fas fa-book"></i> ${matiere} (${profs.length} أستاذ)</td>`;
+            matiereRow.innerHTML = `<td colspan="5" class="group-title">${matiere} (${profs.length} أستاذ)</td>`;
             tbody.appendChild(matiereRow);
             
             profs.forEach(prof => {
@@ -2669,7 +2753,7 @@ ${jours.map(page).join('\n')}
         if (profsSansMatiere.length > 0) {
             const sansMatiereRow = document.createElement('tr');
             sansMatiereRow.className = 'matiere-header-row';
-            sansMatiereRow.innerHTML = `<td colspan="5" class="group-title group-title-danger"><i class="fas fa-question-circle"></i> أساتذة بدون مادة محددة (${profsSansMatiere.length} أستاذ)</td>`;
+            sansMatiereRow.innerHTML = `<td colspan="5" class="group-title group-title-danger">أساتذة بدون مادة محددة (${profsSansMatiere.length} أستاذ)</td>`;
             tbody.appendChild(sansMatiereRow);
             
             profsSansMatiere.forEach(prof => {
@@ -2692,7 +2776,7 @@ ${jours.map(page).join('\n')}
         const totalNonAffectes = this.professeurs.length - profsAffectes.size;
         const summaryRow = document.createElement('tr');
         summaryRow.className = 'summary-row';
-        summaryRow.innerHTML = `<td colspan="5"><i class="fas fa-chart-bar"></i> إجمالي الأساتذة غير الموزعين: ${totalNonAffectes} من ${this.professeurs.length}</td>`;
+        summaryRow.innerHTML = `<td colspan="5">إجمالي الأساتذة غير الموزعين: ${totalNonAffectes} من ${this.professeurs.length}</td>`;
         tbody.appendChild(summaryRow);
     }
 

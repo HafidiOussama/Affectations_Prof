@@ -23,13 +23,15 @@
       "app.js",
       "style.css",
       "vendor/**/*",
-      "package.json"
+      "package.json",
+      "assets/**/*"
     ],
     "win": {
       "target": [
         "zip"
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "icon": "assets/icon.ico"
     },
     "artifactName": "Affectations-Prof-${version}-Windows.${ext}"
   },

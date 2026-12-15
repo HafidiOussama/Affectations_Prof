@@ -790,7 +790,7 @@ textarea.form-control {
     list-style: none;
     counter-reset: step;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
     gap: 12px;
 }
 
@@ -822,17 +822,6 @@ textarea.form-control {
 .action-center {
     text-align: center;
     padding: 0 28px 24px;
-}
-
-.action-center.data-share {
-    display: flex;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin: 0 28px 28px;
-    padding: 16px;
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--border-radius);
 }
 
 /* ---------- Badges ---------- */
@@ -1126,17 +1115,6 @@ td.cell-vide {
     font-style: normal;
 }
 
-/* ---------- Sauvegarde automatique ---------- */
-.backup-line {
-    flex-basis: 100%;
-    text-align: center;
-    font-size: 0.85rem;
-    color: var(--muted-text);
-}
-
-.backup-line i { color: var(--success-color); margin-left: 4px; }
-#backupInfo { margin-right: 8px; font-weight: 600; color: var(--success-dark); }
-#backupInfo.backup-error { color: var(--danger-color); }
 
 /* ---------- Logo et numérotation ---------- */
 .logo-picker {
@@ -1244,4 +1222,253 @@ input[type="date"].form-control {
     .navbar, .status-bar, .action-buttons, .action-center { display: none !important; }
     body { background: #fff; }
     .card { box-shadow: none; border: none; }
+}
+
+/* =========================================================
+   Finitions : barre d'outils, établissement, calendrier
+   ========================================================= */
+
+/* Logo de l'app dans la barre de navigation */
+.nav-logo img { width: 36px; height: 36px; border-radius: 9px; display: block; }
+
+/* Cartes de statistiques sans icône : chiffre en avant, filet coloré */
+.stat-card {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 2px;
+    border-top: 3px solid var(--primary-color);
+}
+.stat-card:nth-child(2) { border-top-color: var(--success-color); }
+.stat-card:nth-child(3) { border-top-color: var(--warning-color); }
+.stat-card:nth-child(4) { border-top-color: var(--danger-color); }
+.stat-card:nth-child(5) { border-top-color: var(--navy); }
+.stat-card:nth-child(6) { border-top-color: var(--gold); }
+
+/* Barre d'outils groupée par usage */
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    align-items: flex-end;
+    padding: 16px 24px;
+    background: var(--surface);
+    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+}
+.toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    position: relative;
+}
+.toolbar-group + .toolbar-group {
+    padding-right: 20px;
+    border-right: 1px solid var(--border-color);
+}
+.toolbar-label {
+    flex-basis: 100%;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--muted-text);
+    letter-spacing: 0.02em;
+}
+.hint {
+    padding: 8px 24px 0;
+    font-size: 0.82rem;
+    color: var(--muted-text);
+}
+.btn-lg-soft { padding: 10px 22px; font-size: 0.98rem; }
+
+.btn-outline-danger {
+    background-color: var(--card-bg);
+    color: var(--danger-color);
+    border-color: #f1c4c7;
+}
+.btn-outline-danger:hover { background-color: var(--danger-soft); border-color: var(--danger-color); }
+
+.btn-link {
+    background: none;
+    border: none;
+    box-shadow: none;
+    color: var(--primary-color);
+    padding: 4px 6px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.btn-link:hover { color: var(--primary-dark); }
+
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.optional { color: var(--muted-text); font-weight: 400; }
+
+/* ---------- Onglet « المؤسسة » ---------- */
+.card-subtitle { color: var(--muted-text); font-size: 0.9rem; margin-top: 4px; }
+
+.save-state {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--success-dark);
+    background: var(--success-soft);
+    border-radius: 999px;
+    padding: 4px 12px;
+    transition: var(--transition);
+    white-space: nowrap;
+}
+.save-state.flash { background: var(--success-color); color: #fff; }
+
+.etab-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 24px;
+    padding: 24px;
+    align-items: start;
+}
+.fieldset {
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    padding: 14px 18px 4px;
+    margin-bottom: 16px;
+}
+.fieldset legend {
+    padding: 0 8px;
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--navy);
+}
+
+.etab-apercu {
+    position: sticky;
+    top: 90px;
+    background: var(--surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    padding: 16px;
+}
+.apercu-titre { font-weight: 700; color: var(--navy); margin-bottom: 10px; font-size: 0.92rem; }
+.apercu-note { font-size: 0.8rem; margin-top: 10px; }
+
+/* Aperçu fidèle de l'en-tête des PDF */
+.doc-preview {
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    box-shadow: var(--shadow);
+    padding: 14px 16px 12px;
+    position: relative;
+    overflow: hidden;
+}
+.doc-preview::before {
+    content: "";
+    position: absolute;
+    top: 0; right: 0; left: 0;
+    height: 6px;
+    background: var(--navy);
+    border-bottom: 2px solid var(--gold);
+}
+.doc-preview .entete {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+    padding-bottom: 8px;
+    border-bottom: 1.5px solid var(--navy);
+}
+.doc-preview .inst { font-size: 0.72rem; line-height: 1.55; color: #344054; }
+.doc-preview .inst .royaume { font-weight: 700; font-size: 0.8rem; color: var(--navy); }
+.doc-preview .inst .ecole { font-weight: 700; color: var(--navy); }
+.doc-preview .logo img { max-height: 54px; max-width: 90px; object-fit: contain; display: block; }
+.doc-preview .meta { font-size: 0.72rem; text-align: left; white-space: nowrap; }
+.doc-preview .meta span { color: var(--muted-text); }
+
+/* Résumé dans les fenêtres de documents */
+.etab-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    padding: 10px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    font-size: 0.88rem;
+}
+.etab-summary.incomplet {
+    background: var(--warning-soft);
+    border-color: #f2d7a6;
+    color: var(--warning-dark);
+}
+
+/* ---------- Calendrier à dates multiples ---------- */
+.date-multi {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 10px;
+    background: #fff;
+}
+.date-multi.disabled { opacity: 0.5; pointer-events: none; background: var(--surface); }
+.date-multi-saisie { display: flex; gap: 8px; }
+.date-multi-saisie .form-control { flex: 1; }
+.date-multi-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 10px;
+    font-size: 0.82rem;
+}
+.date-multi-suggestions:empty { display: none; }
+.date-sugg {
+    font-family: inherit;
+    font-size: 0.8rem;
+    border: 1px dashed var(--border-strong);
+    background: #fff;
+    color: var(--text);
+    border-radius: 999px;
+    padding: 2px 10px;
+    cursor: pointer;
+    direction: ltr;
+}
+.date-sugg:hover { border-color: var(--primary-color); color: var(--primary-color); }
+.date-sugg.active { background: var(--primary-soft); border: 1px solid var(--primary-color); color: var(--primary-dark); font-weight: 600; }
+.date-multi-liste {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    min-height: 28px;
+}
+.date-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--navy);
+    color: #fff;
+    border-radius: 999px;
+    padding: 2px 4px 2px 12px;
+    font-size: 0.85rem;
+    direction: ltr;
+}
+.date-chip button {
+    border: none;
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    cursor: pointer;
+    line-height: 1;
+    font-size: 0.95rem;
+}
+.date-chip button:hover { background: var(--danger-color); }
+
+@media (max-width: 900px) {
+    .etab-layout { grid-template-columns: 1fr; }
+    .etab-apercu { position: static; }
+    .toolbar-group + .toolbar-group { padding-right: 0; border-right: none; }
 }

@@ -7,5 +7,4 @@ contextBridge.exposeInMainWorld('desktop', {
     savePdf: (html, defaultName) => ipcRenderer.invoke('save-pdf', { html, defaultName }),
     // Copie de secours des données dans Documents\Affectations Prof\sauvegardes
     backupSave: (json) => ipcRenderer.invoke('backup-save', json),
-    openBackupFolder: () => ipcRenderer.invoke('backup-open-folder')
 });
