@@ -87,6 +87,12 @@ class ChampDates {
 }
 
 class ApplicationAffectation {
+    static CRENEAUX_DEFAUT = [
+        { debut: '08:00', fin: '12:00' }, { debut: '14:00', fin: '18:00' },
+        { debut: '08:00', fin: '10:00' }, { debut: '10:30', fin: '12:30' },
+        { debut: '14:00', fin: '16:00' }, { debut: '16:30', fin: '18:30' }
+    ];
+
     constructor() {
         this.professeurs = [];
         this.salles = [];
@@ -97,7 +103,13 @@ class ApplicationAffectation {
         this.type_examen = "امتحان عادي";
         this.selectedProfessorIndex = null;
         this.selectedSubjects = new Set();
-        
+        this.sallesConfig = [];      // [{ nom, profs }] ; profs vide = nombre général
+        this.creneaux = ApplicationAffectation.CRENEAUX_DEFAUT.map(c => ({ ...c }));
+        this.historique = [];        // états précédents pour « تراجع »
+        this.vueResultats = 'matiere';
+        this.sessions = null;        // { active, liste: [{ id, nom, annee, cree, modifie, archivee, data }] }
+        this.porteeBilan = 'session';
+
         this.init();
     }
 
@@ -108,6 +120,8 @@ class ApplicationAffectation {
         this.bindEvents();
         this.chargerEtablissement();
         this.loadFromLocalStorage();
+        this.ajusterSalles();
+        this.chargerSessions();
         this.updateStats();
         this.updateStatus("جاهز • نظام توزيع الأساتذة");
     }
@@ -137,11 +151,82 @@ class ApplicationAffectation {
         document.getElementById('deleteUnavailabilityBtn').addEventListener('click', () => this.supprimerIndisponibilite());
 
         // Les réglages (salles, réserve, contraintes) sont mémorisés dès qu'ils changent
-        ['examType', 'roomCount', 'profsPerRoom', 'reserveCount', 'constraint1', 'constraint2', 'constraint3', 'constraint4']
+        ['examType', 'roomCount', 'profsPerRoom', 'reserveCount', 'maxPerDay', 'constraint1', 'constraint2', 'constraint3', 'constraint4', 'constraint5', 'constraint6']
             .forEach(id => document.getElementById(id).addEventListener('change', () => this.saveToLocalStorage()));
 
         // Équité
         document.getElementById('rebalanceBtn').addEventListener('click', () => this.reequilibrer());
+
+        // Annulation : bouton de la barre de statut et Ctrl+Z (hors champs de saisie)
+        document.getElementById('undoBtn').addEventListener('click', () => this.annuler());
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' &&
+                !e.target.closest('input, textarea, select, [contenteditable]') && !Swal.isVisible()) {
+                e.preventDefault();
+                this.annuler();
+            }
+        });
+
+        // Salles
+        document.getElementById('roomCount').addEventListener('change', () => { this.ajusterSalles(); this.saveToLocalStorage(); });
+        document.getElementById('profsPerRoom').addEventListener('change', () => this.majResumeSalles());
+        document.getElementById('editRoomsBtn').addEventListener('click', () => this.ouvrirSalles());
+        document.getElementById('addRoomBtn').addEventListener('click', () => this.ajouterLigneSalle());
+        document.getElementById('saveRoomsBtn').addEventListener('click', () => this.sauverSalles());
+        document.getElementById('sallesTableBody').addEventListener('click', (e) => {
+            const btn = e.target.closest('.del-salle');
+            if (btn) { btn.closest('tr').remove(); this.majLignesSalles(); }
+        });
+        document.getElementById('sallesTableBody').addEventListener('input', () => this.majLignesSalles());
+        document.querySelectorAll('#sallesModal .close-btn').forEach(btn => {
+            btn.addEventListener('click', () => this.closeModal('sallesModal'));
+        });
+
+        // Résultats : vue par matière / par professeur
+        document.querySelectorAll('#vueBar .seg-btn').forEach(btn => btn.addEventListener('click', () => {
+            this.vueResultats = btn.dataset.vue;
+            this.afficherResultats();
+        }));
+        document.getElementById('vueProfsSearch').addEventListener('input', () => this.afficherVueProfs());
+        document.getElementById('vueProfs').addEventListener('click', (e) => {
+            const ajout = e.target.closest('.add-seance');
+            if (ajout) { this.ajouterSeanceProf(ajout.dataset.prof); return; }
+            const cellule = e.target.closest('.cell-prof');
+            if (cellule) this.ouvrirEditionAffectation(cellule);
+        });
+
+        // Bilan final
+        document.getElementById('bilanPdfBtn').addEventListener('click', () => this.genererBilanPdf());
+        const graphe = document.getElementById('bilanChart');
+        graphe.addEventListener('mousemove', (e) => this.survolBilan(e));
+        graphe.addEventListener('mouseleave', () => { document.getElementById('bilanTooltip').hidden = true; this.survolBilan(null); });
+        document.querySelectorAll('#bilanPortee .seg-btn').forEach(btn => btn.addEventListener('click', () => {
+            if (btn.disabled) return;
+            this.porteeBilan = btn.dataset.portee;
+            this.afficherBilan();
+        }));
+
+        // Sessions d'examen
+        document.getElementById('sessionBtn').addEventListener('click', () => this.ouvrirGestionSessions());
+        document.getElementById('newSessionBtn').addEventListener('click', () => this.ouvrirNouvelleSession());
+        document.getElementById('showArchivedSessions').addEventListener('change', () => this.afficherSessions());
+        document.getElementById('createSessionBtn').addEventListener('click', () => this.creerSession());
+        document.getElementById('sessionsList').addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-act]');
+            const item = e.target.closest('.session-item');
+            if (!item) return;
+            const id = item.dataset.id;
+            const act = btn ? btn.dataset.act : (id !== this.sessions.active ? 'ouvrir' : null);
+            if (act === 'ouvrir') this.ouvrirSession(id);
+            else if (act === 'renommer') this.renommerSession(id);
+            else if (act === 'dupliquer') this.ouvrirNouvelleSession(id);
+            else if (act === 'archiver') this.basculerArchive(id);
+            else if (act === 'supprimer') this.supprimerSession(id);
+        });
+        document.querySelectorAll('#newSessionModal input[name="nsMode"], #nsAffect, #nsSource').forEach(el =>
+            el.addEventListener('change', () => this.majNouvelleSessionUI()));
+        ['sessionsModal', 'newSessionModal'].forEach(id => document.querySelectorAll(`#${id} .close-btn`).forEach(btn =>
+            btn.addEventListener('click', () => this.closeModal(id))));
 
         // Modification manuelle : clic sur un nom (ou une case vide) du tableau des résultats
         document.getElementById('assignmentsTableBody').addEventListener('click', (e) => {
@@ -267,6 +352,29 @@ class ApplicationAffectation {
             });
         });
 
+        // Recherche, filtre et tri de la liste des professeurs
+        this.triProfs = { cle: null, sens: 1 };
+        document.getElementById('profSearch').addEventListener('input', () => this.afficherProfesseurs());
+        document.getElementById('profFilter').addEventListener('change', () => this.afficherProfesseurs());
+        document.querySelectorAll('#professorsTable th.sortable').forEach(th => {
+            th.addEventListener('click', () => {
+                const cle = th.dataset.sort;
+                this.triProfs = { cle, sens: this.triProfs.cle === cle ? -this.triProfs.sens : 1 };
+                this.afficherProfesseurs();
+            });
+        });
+
+        // Exemption de surveillance
+        document.getElementById('toggleExemptBtn').addEventListener('click', () => this.basculerExemption());
+        document.getElementById('exemptCheck').addEventListener('change', () => this.majChampExemption());
+
+        // Feuilles d'émargement
+        document.getElementById('emargementBtn').addEventListener('click', () => this.ouvrirEmargement());
+        document.getElementById('generateEmargementBtn').addEventListener('click', () => this.genererEmargement());
+        document.querySelectorAll('#emargementModal .close-btn').forEach(btn => {
+            btn.addEventListener('click', () => this.closeModal('emargementModal'));
+        });
+
         // Sélection de ligne dans le tableau des professeurs
         document.addEventListener('click', (e) => {
             const row = e.target.closest('tr[data-index]');
@@ -274,6 +382,443 @@ class ApplicationAffectation {
                 this.selectProfessorRow(row);
             }
         });
+    }
+
+    // ========== SESSIONS D'EXAMEN ==========
+
+    nouvelId() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+    sessionActive() { return this.sessions ? this.sessions.liste.find(x => x.id === this.sessions.active) : null; }
+
+    // Ce qui appartient à une session (la liste des profs et l'établissement sont communs)
+    donneesSession() {
+        return {
+            matieres: this.matieres, affectations: this.affectations, reserves: this.reserves,
+            type_examen: this.type_examen, parametres: this.lireParametres(), salles: this.sallesConfig,
+            rapport: this.rapportNonAffectes || null,
+            indispos: Object.fromEntries(this.professeurs.filter(p => (p.indisponibilites || []).length).map(p => [p.nom, p.indisponibilites]))
+        };
+    }
+
+    chargerSessions() {
+        let st = null;
+        try { st = JSON.parse(localStorage.getItem('affectation_sessions')); } catch (e) { st = null; }
+        if (st && Array.isArray(st.liste)) st.liste = st.liste.filter(x => !x.supprimee); // corbeille vidée au démarrage
+        if (!st || !Array.isArray(st.liste) || !st.liste.length) {
+            // Première ouverture : les données actuelles deviennent la première session
+            const etab = this.lireEtablissement();
+            const id = this.nouvelId();
+            st = { active: id, liste: [{
+                id, nom: `${this.type_examen || 'امتحان'} ${etab.academicYear || ''}`.trim(),
+                annee: etab.academicYear || '', cree: Date.now(), modifie: Date.now(), archivee: false, data: null
+            }] };
+        }
+        if (!st.liste.some(x => x.id === st.active)) st.active = st.liste[0].id;
+        this.sessions = st;
+        this.sauverSessionCourante();   // la copie de travail est la référence pour la session active
+        this.majBoutonSession();
+        this.afficherBilan();
+    }
+
+    ecrireSessions() {
+        try { localStorage.setItem('affectation_sessions', JSON.stringify(this.sessions)); }
+        catch (e) { console.error('Sessions non enregistrées', e); }
+    }
+
+    sauverSessionCourante() {
+        const s = this.sessionActive();
+        if (!s) return;
+        s.data = JSON.parse(JSON.stringify(this.donneesSession()));
+        s.modifie = Date.now();
+        this.ecrireSessions();
+    }
+
+    majBoutonSession() {
+        const s = this.sessionActive();
+        document.getElementById('sessionBtnNom').textContent = s ? s.nom : '—';
+        document.getElementById('sessionBtnBadge').hidden = !(s && s.archivee);
+    }
+
+    appliquerSession(s) {
+        const d = JSON.parse(JSON.stringify(s.data || {}));
+        this.matieres = d.matieres || [];
+        this.affectations = d.affectations || [];
+        this.reserves = d.reserves || [];
+        this.type_examen = d.type_examen || 'امتحان عادي';
+        this.sallesConfig = d.salles || [];
+        this.salles = this.sallesConfig.map(x => x.nom);
+        this.rapportNonAffectes = d.rapport || {};
+        if (d.parametres) this.appliquerParametres(d.parametres);
+        document.getElementById('examType').value = this.type_examen;
+        const ind = d.indispos || {};
+        this.professeurs.forEach(p => { p.indisponibilites = ind[p.nom] || []; });
+    }
+
+    // Réaffiche toute l'application après un changement d'état global (session, annulation)
+    rafraichirTout() {
+        document.getElementById('roomCount').value = this.sallesConfig.length || document.getElementById('roomCount').value;
+        this.ajusterSalles();
+        document.getElementById('subjectCount').value = this.matieres.length;
+        if (this.matieres.length) this.genererFormulaireMatieres();
+        else document.getElementById('subjectsFormContainer').innerHTML = '';
+        this.selectedProfessorIndex = null;
+        this.afficherProfesseurs();
+        this.updateStats();
+        if (this.affectations.length === 0) document.getElementById('nonAffectesSection')?.remove();
+        this.rafraichirResultats();
+    }
+
+    ouvrirSession(id, { silencieux = false } = {}) {
+        const cible = this.sessions.liste.find(x => x.id === id && !x.supprimee);
+        if (!cible) return;
+        if (id !== this.sessions.active) {
+            this.sauverSessionCourante();
+            this.sessions.active = id;
+            this.appliquerSession(cible);
+            this.historique = [];        // l'historique d'annulation appartient à la session quittée
+            this.majBoutonAnnuler();
+            this.porteeBilan = 'session';
+            this.rafraichirTout();
+            this.saveToLocalStorage();
+        }
+        this.majBoutonSession();
+        this.closeModal('sessionsModal');
+        if (!silencieux) this.toast(`تم فتح الدورة «${this.echapper(cible.nom)}»` + (cible.archivee ? ' (مؤرشفة)' : ''), { type: 'info' });
+    }
+
+    debutSession(s) {
+        const dates = ((s.data && s.data.matieres) || []).map(m => m && this.dateDepuisTexte(m.date)).filter(Boolean);
+        return dates.length ? Math.min(...dates.map(d => d.getTime())) : (s.cree || 0);
+    }
+
+    infosSession(s) {
+        const d = s.data || {};
+        const mats = (d.matieres || []).filter(m => m && m.nom);
+        const dates = mats.map(m => this.dateDepuisTexte(m.date)).filter(Boolean).sort((a, b) => a - b);
+        const f = x => this.dateVersTexte(x);
+        const plage = !dates.length ? 'بدون تواريخ'
+            : (dates[0].getTime() === dates[dates.length - 1].getTime() ? f(dates[0]) : `من ${f(dates[0])} إلى ${f(dates[dates.length - 1])}`);
+        const nAff = (d.affectations || []).length;
+        return {
+            plage, matieres: mats.length, nAff,
+            etat: nAff ? `تم التوزيع (${nAff} حراسة)` : 'لم يتم التوزيع بعد',
+            modifie: new Date(s.modifie || s.cree || Date.now()).toLocaleDateString('fr-FR')
+        };
+    }
+
+    ouvrirGestionSessions() {
+        this.sauverSessionCourante();
+        this.afficherSessions();
+        this.showModal('sessionsModal');
+    }
+
+    afficherSessions() {
+        const e = t => this.echapper(t);
+        const avecArchives = document.getElementById('showArchivedSessions').checked;
+        const toutes = this.sessions.liste.filter(x => !x.supprimee);
+        const nbArch = toutes.filter(x => x.archivee).length;
+        document.getElementById('archivedCount').textContent = nbArch ? `(${nbArch})` : '';
+        const liste = toutes.filter(x => avecArchives || !x.archivee || x.id === this.sessions.active)
+            .sort((a, b) => (b.id === this.sessions.active) - (a.id === this.sessions.active) || this.debutSession(b) - this.debutSession(a));
+        document.getElementById('sessionsList').innerHTML = liste.map(x => {
+            const i = this.infosSession(x);
+            const active = x.id === this.sessions.active;
+            return `<div class="session-item${active ? ' active' : ''}${x.archivee ? ' archivee' : ''}" data-id="${e(x.id)}">
+                <div class="session-info">
+                    <div class="session-nom">${e(x.nom)}
+                        ${active ? '<span class="tag tag-active">الحالية</span>' : ''}${x.archivee ? '<span class="tag">مؤرشفة</span>' : ''}</div>
+                    <div class="session-meta">
+                        <span>${e(x.annee || 'بدون سنة')}</span><span>${e((x.data && x.data.type_examen) || '')}</span>
+                        <span>${i.matieres} مادة</span><span>${e(i.plage)}</span>
+                        <span class="${i.nAff ? 'ok' : 'attente'}">${e(i.etat)}</span>
+                    </div>
+                </div>
+                <div class="session-actions">
+                    ${active ? '' : '<button type="button" class="btn-mini primaire" data-act="ouvrir">فتح</button>'}
+                    <button type="button" class="btn-mini" data-act="renommer">تعديل</button>
+                    <button type="button" class="btn-mini" data-act="dupliquer">نسخ</button>
+                    <button type="button" class="btn-mini" data-act="archiver">${x.archivee ? 'استرجاع' : 'أرشفة'}</button>
+                    <button type="button" class="btn-mini danger" data-act="supprimer">حذف</button>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    ouvrirNouvelleSession(sourceId = null) {
+        this.sauverSessionCourante();
+        const e = t => this.echapper(t);
+        const etab = this.lireEtablissement();
+        const src = this.sessions.liste.find(x => x.id === (sourceId || this.sessions.active));
+        document.getElementById('newSessionTitle').textContent = sourceId ? 'نسخ دورة' : 'دورة جديدة';
+        document.getElementById('nsNom').value = sourceId && src ? `${src.nom} (نسخة)` : '';
+        document.getElementById('nsType').value = (src && src.data && src.data.type_examen) || this.type_examen || 'امتحان عادي';
+        document.getElementById('nsAnnee').value = (src && src.annee) || etab.academicYear || '';
+        document.getElementById('nsSource').innerHTML = this.sessions.liste.filter(x => !x.supprimee)
+            .map(x => `<option value="${e(x.id)}"${src && x.id === src.id ? ' selected' : ''}>${e(x.nom)}${x.archivee ? ' (مؤرشفة)' : ''}</option>`).join('');
+        document.querySelector('#newSessionModal input[name="nsMode"][value="copie"]').checked = true;
+        document.getElementById('nsMatieres').checked = true;
+        document.getElementById('nsSalles').checked = true;
+        document.getElementById('nsIndispos').checked = false;
+        document.getElementById('nsAffect').checked = false;
+        this.majNouvelleSessionUI();
+        this.showModal('newSessionModal');
+        setTimeout(() => document.getElementById('nsNom').focus(), 50);
+    }
+
+    majNouvelleSessionUI() {
+        const copie = document.querySelector('#newSessionModal input[name="nsMode"]:checked').value === 'copie';
+        document.querySelectorAll('#newSessionModal .choice-card').forEach(c =>
+            c.classList.toggle('selected', c.querySelector('input').checked));
+        const zone = document.getElementById('nsCopieOptions');
+        zone.classList.toggle('disabled', !copie);
+        zone.querySelectorAll('input, select').forEach(el => { el.disabled = !copie; });
+        // Copier la répartition suppose de copier aussi les matières
+        const affect = document.getElementById('nsAffect').checked;
+        if (copie && affect) document.getElementById('nsMatieres').checked = true;
+        if (copie) document.getElementById('nsMatieres').disabled = affect;
+    }
+
+    creerSession() {
+        const nom = document.getElementById('nsNom').value.trim();
+        if (!nom) { Swal.fire('تنبيه', 'يرجى إدخال اسم الدورة', 'warning'); return; }
+        if (this.sessions.liste.some(x => !x.supprimee && x.nom === nom)) {
+            Swal.fire('تنبيه', `توجد دورة باسم «${nom}»`, 'warning');
+            return;
+        }
+        this.sauverSessionCourante();
+        const copie = document.querySelector('#newSessionModal input[name="nsMode"]:checked').value === 'copie';
+        const src = copie ? this.sessions.liste.find(x => x.id === document.getElementById('nsSource').value) : null;
+        const d = src ? JSON.parse(JSON.stringify(src.data || {})) : {};
+        const coche = id => copie && document.getElementById(id).checked;
+        const type = document.getElementById('nsType').value.trim() || 'امتحان عادي';
+        const params = coche('nsSalles') && d.parametres ? d.parametres : this.lireParametres();
+        const data = {
+            matieres: coche('nsMatieres') ? (d.matieres || []) : [],
+            affectations: coche('nsAffect') ? (d.affectations || []) : [],
+            reserves: coche('nsAffect') ? (d.reserves || []) : [],
+            rapport: coche('nsAffect') ? (d.rapport || null) : null,
+            type_examen: type,
+            parametres: { ...params, examType: type },
+            salles: coche('nsSalles') ? (d.salles || []) : this.sallesConfig.map(x => ({ ...x })),
+            indispos: coche('nsIndispos') ? (d.indispos || {}) : {}
+        };
+        const id = this.nouvelId();
+        this.sessions.liste.push({
+            id, nom, annee: document.getElementById('nsAnnee').value.trim(),
+            cree: Date.now(), modifie: Date.now(), archivee: false, data
+        });
+        this.ecrireSessions();
+        this.closeModal('newSessionModal');
+        this.ouvrirSession(id, { silencieux: true });
+        this.toast(`تم إنشاء الدورة «${this.echapper(nom)}» وفتحها` + (data.matieres.length && !data.affectations.length ? ' — عدّل التواريخ ثم ولّد التوزيع' : ''));
+        this.switchTab('parametres');
+    }
+
+    async renommerSession(id) {
+        const x = this.sessions.liste.find(s => s.id === id);
+        if (!x) return;
+        const e = t => this.echapper(t);
+        const res = await Swal.fire({
+            title: 'تعديل الدورة',
+            html: `<div class="swal-form">
+                <label for="swNom">اسم الدورة</label><input id="swNom" class="swal2-input" value="${e(x.nom)}">
+                <label for="swAnnee">السنة الدراسية</label><input id="swAnnee" class="swal2-input" value="${e(x.annee || '')}" placeholder="2025-2026">
+            </div>`,
+            showCancelButton: true, confirmButtonText: 'حفظ', cancelButtonText: 'إلغاء',
+            preConfirm: () => {
+                const nom = document.getElementById('swNom').value.trim();
+                if (!nom) { Swal.showValidationMessage('يرجى إدخال اسم الدورة'); return false; }
+                if (this.sessions.liste.some(s => s.id !== id && !s.supprimee && s.nom === nom)) {
+                    Swal.showValidationMessage('يوجد دورة بنفس الاسم'); return false;
+                }
+                return { nom, annee: document.getElementById('swAnnee').value.trim() };
+            }
+        });
+        if (!res.isConfirmed) return;
+        Object.assign(x, res.value);
+        this.ecrireSessions();
+        this.majBoutonSession();
+        this.afficherSessions();
+        this.afficherBilan();
+        if (!document.getElementById('sessionsModal').classList.contains('active')) this.showModal('sessionsModal');
+    }
+
+    basculerArchive(id) {
+        const x = this.sessions.liste.find(s => s.id === id);
+        if (!x) return;
+        x.archivee = !x.archivee;
+        this.ecrireSessions();
+        this.majBoutonSession();
+        this.afficherSessions();
+        this.toast(x.archivee ? `تمت أرشفة «${this.echapper(x.nom)}» — تبقى متاحة للاطلاع والطباعة` : `تم استرجاع «${this.echapper(x.nom)}»`, { type: 'info' });
+    }
+
+    supprimerSession(id) {
+        const x = this.sessions.liste.find(s => s.id === id);
+        const restantes = this.sessions.liste.filter(s => !s.supprimee && s.id !== id);
+        if (!x) return;
+        if (!restantes.length) {
+            Swal.fire('تنبيه', 'لا يمكن حذف الدورة الوحيدة. أنشئ دورة أخرى أولا.', 'info');
+            return;
+        }
+        if (id === this.sessions.active) {
+            const suivante = restantes.filter(s => !s.archivee).sort((a, b) => (b.modifie || 0) - (a.modifie || 0))[0] || restantes[0];
+            this.ouvrirSession(suivante.id, { silencieux: true });
+        }
+        x.supprimee = true;   // corbeille : récupérable jusqu'à la fermeture de l'application
+        this.ecrireSessions();
+        this.afficherSessions();
+        this.afficherBilan();
+        this.toast(`تم حذف الدورة «${this.echapper(x.nom)}»`, {
+            type: 'warning', duree: 9000,
+            action: { libelle: 'تراجع', fn: () => {
+                x.supprimee = false;
+                this.ecrireSessions();
+                if (document.getElementById('sessionsModal').classList.contains('active')) this.afficherSessions();
+                this.afficherBilan();
+                this.toast(`تم استرجاع الدورة «${this.echapper(x.nom)}»`, { type: 'info' });
+            } }
+        });
+    }
+
+    // Sessions de la même année scolaire que la session active
+    sessionsAnnee() {
+        const cur = this.sessionActive();
+        const annee = cur ? (cur.annee || '') : '';
+        return this.sessions.liste.filter(x => !x.supprimee && (x.annee || '') === annee);
+    }
+
+    // Surveillances, réserves et minutes par prof dans les données d'une session
+    statsSession(data) {
+        const mats = data.matieres || [];
+        const toutes = [...(data.affectations || []), ...(data.reserves || [])];
+        const cache = {};
+        const duree = nom => {
+            if (nom in cache) return cache[nom];
+            const m = mats.find(x => x && x.nom === nom);
+            let d = m ? m.heure_debut : '', f = m ? m.heure_fin : '';
+            if (!m) {
+                const a = toutes.find(x => x.matiere === nom);
+                [d, f] = (String((a && a.date_heure) || '').split(' ')[1] || '').split('-');
+            }
+            const x = this.minutes(d), y = this.minutes(f);
+            return (cache[nom] = x !== null && y !== null && y > x ? y - x : 0);
+        };
+        const st = {};
+        const g = n => (st[n] ??= { surv: 0, min: 0, res: 0, minRes: 0 });
+        (data.affectations || []).forEach(a => { const v = g(a.professeur); v.surv++; v.min += duree(a.matiere); });
+        (data.reserves || []).forEach(r => { const v = g(r.professeur); v.res++; v.minRes += duree(r.matiere); });
+        return { st, seances: new Set((data.affectations || []).map(a => a.matiere)).size };
+    }
+
+    donneesBilanAnnuel() {
+        const cur = this.sessionActive();
+        const sessions = this.sessionsAnnee()
+            .map(x => x.id === this.sessions.active ? { ...x, data: this.donneesSession() } : x)
+            .filter(x => ((x.data && x.data.affectations) || []).length)
+            .sort((a, b) => this.debutSession(a) - this.debutSession(b));
+        const stats = sessions.map(x => this.statsSession(x.data));
+        const noms = new Set();
+        stats.forEach(t => Object.keys(t.st).forEach(n => noms.add(n)));
+        this.professeurs.filter(p => !p.exempte).forEach(p => noms.add(p.nom));
+        const vide = { surv: 0, min: 0, res: 0, minRes: 0 };
+        const somme = (arr, k) => arr.reduce((t, v) => t + v[k], 0);
+        const lignes = [...noms].map(nom => {
+            const p = this.professeurs.find(x => x.nom === nom) || {};
+            const par = stats.map(t => t.st[nom] || vide);
+            return {
+                nom, matiere: p.matiere || '', numero: p.numero || '', exempte: !!p.exempte, parSession: par,
+                surv: somme(par, 'surv'), res: somme(par, 'res'), minSurv: somme(par, 'min'), minRes: somme(par, 'minRes')
+            };
+        }).filter(l => !(l.exempte && !l.minSurv && !l.minRes))
+          .sort((a, b) => b.minSurv - a.minSurv || b.surv - a.surv || a.nom.localeCompare(b.nom, 'ar'));
+        const v = lignes.map(l => l.minSurv);
+        const total = v.reduce((t, x) => t + x, 0);
+        return {
+            annuel: true, annee: cur ? cur.annee || '' : '',
+            sessions: sessions.map(x => ({ id: x.id, nom: x.nom })),
+            lignes, exemptes: this.professeurs.filter(p => p.exempte),
+            total, moyenne: v.length ? total / v.length : 0,
+            max: v.length ? Math.max(...v) : 0, min: v.length ? Math.min(...v) : 0,
+            totalRes: lignes.reduce((t, l) => t + l.minRes, 0),
+            seances: stats.reduce((t, x) => t + x.seances, 0)
+        };
+    }
+
+    // ========== MESSAGES ET ANNULATION ==========
+
+    // Petit message en bas de l'écran qui disparaît seul ; avec un bouton « تراجع » si annulable.
+    toast(message, { type = 'success', annulable = false, duree, action } = {}) {
+        const zone = document.getElementById('toastZone');
+        if (!zone) return;
+        const el = document.createElement('div');
+        el.className = `toast toast-${type}`;
+        el.innerHTML = `<span class="toast-msg"></span>${annulable && this.historique.length ? '<button type="button" class="toast-undo">تراجع</button>' : ''}<button type="button" class="toast-close" aria-label="إغلاق">×</button>`;
+        el.querySelector('.toast-msg').innerHTML = message;
+        const fermer = () => { el.classList.add('sortie'); setTimeout(() => el.remove(), 250); };
+        el.querySelector('.toast-close').addEventListener('click', fermer);
+        if (action) {
+            el.querySelector('.toast-close').insertAdjacentHTML('beforebegin', '<button type="button" class="toast-undo"></button>');
+            const b = el.querySelector('.toast-undo');
+            b.textContent = action.libelle;
+            b.addEventListener('click', () => { fermer(); action.fn(); });
+        }
+        const undo = action ? el.querySelector('.toast-undo') : el.querySelector('.toast-undo');
+        if (undo && !action) undo.addEventListener('click', () => { fermer(); this.annuler(); });
+        if (undo) zone.querySelectorAll('.toast-undo').forEach(b => b.remove()); // seul le dernier message peut annuler
+        zone.appendChild(el);
+        while (zone.children.length > 3) zone.firstElementChild.remove();
+        setTimeout(fermer, duree || (undo ? 7000 : 3500));
+        this.updateStatus(message.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    }
+
+    // Mémorise l'état AVANT une modification, pour pouvoir revenir en arrière
+    memoriser(libelle) {
+        this.historique.push({
+            libelle,
+            etat: JSON.stringify({
+                professeurs: this.professeurs, matieres: this.matieres, affectations: this.affectations,
+                reserves: this.reserves, salles: this.sallesConfig, rapport: this.rapportNonAffectes || null,
+                type_examen: this.type_examen
+            })
+        });
+        if (this.historique.length > 30) this.historique.shift();
+        this.majBoutonAnnuler();
+    }
+
+    majBoutonAnnuler() {
+        const btn = document.getElementById('undoBtn');
+        if (!btn) return;
+        const dernier = this.historique[this.historique.length - 1];
+        btn.disabled = !dernier;
+        btn.title = dernier ? `تراجع عن: ${dernier.libelle} (Ctrl+Z)` : 'لا يوجد ما يمكن التراجع عنه';
+    }
+
+    annuler() {
+        const dernier = this.historique.pop();
+        if (!dernier) { this.toast('لا يوجد ما يمكن التراجع عنه', { type: 'info' }); return; }
+        const etat = JSON.parse(dernier.etat);
+        this.professeurs = etat.professeurs;
+        this.matieres = etat.matieres;
+        this.affectations = etat.affectations;
+        this.reserves = etat.reserves;
+        this.sallesConfig = etat.salles || [];
+        this.rapportNonAffectes = etat.rapport || {};
+        this.type_examen = etat.type_examen || this.type_examen;
+        this.selectedProfessorIndex = null;
+
+        document.getElementById('roomCount').value = this.sallesConfig.length || document.getElementById('roomCount').value;
+        this.majResumeSalles();
+        document.getElementById('subjectCount').value = this.matieres.length;
+        if (this.matieres.length) this.genererFormulaireMatieres();
+        else document.getElementById('subjectsFormContainer').innerHTML = '';
+        this.afficherProfesseurs();
+        this.updateStats();
+        if (this.affectations.length === 0) document.getElementById('nonAffectesSection')?.remove();
+        this.rafraichirResultats();
+        this.saveToLocalStorage();
+        this.majBoutonAnnuler();
+        this.toast(`تم التراجع عن: ${this.echapper(dernier.libelle)}`, { type: 'info' });
     }
 
     // ========== GESTION DE L'INTERFACE ==========
@@ -331,20 +876,23 @@ class ApplicationAffectation {
             roomCount: val('roomCount'),
             profsPerRoom: val('profsPerRoom'),
             reserveCount: val('reserveCount'),
+            maxPerDay: val('maxPerDay'),
             constraint1: coche('constraint1'),
             constraint2: coche('constraint2'),
             constraint3: coche('constraint3'),
-            constraint4: coche('constraint4')
+            constraint4: coche('constraint4'),
+            constraint5: coche('constraint5'),
+            constraint6: coche('constraint6')
         };
     }
 
     appliquerParametres(p) {
         if (!p) return;
-        ['examType', 'roomCount', 'profsPerRoom', 'reserveCount'].forEach(id => {
+        ['examType', 'roomCount', 'profsPerRoom', 'reserveCount', 'maxPerDay'].forEach(id => {
             const el = document.getElementById(id);
             if (el && p[id] !== undefined && p[id] !== null && p[id] !== '') el.value = p[id];
         });
-        ['constraint1', 'constraint2', 'constraint3', 'constraint4'].forEach(id => {
+        ['constraint1', 'constraint2', 'constraint3', 'constraint4', 'constraint5', 'constraint6'].forEach(id => {
             const el = document.getElementById(id);
             if (el && typeof p[id] === 'boolean') el.checked = p[id];
         });
@@ -357,9 +905,12 @@ class ApplicationAffectation {
             affectations: this.affectations,
             reserves: this.reserves,
             type_examen: this.type_examen,
-            parametres: this.lireParametres()
+            parametres: this.lireParametres(),
+            salles: this.sallesConfig,
+            creneaux: this.creneaux
         };
         localStorage.setItem('affectation_app', JSON.stringify(data));
+        if (this.sessions) this.sauverSessionCourante();
         this.planifierSauvegarde();
     }
 
@@ -372,6 +923,8 @@ class ApplicationAffectation {
             this.reserves = data.reserves || [];
             this.type_examen = data.type_examen || "امتحان عادي";
             this.appliquerParametres(data.parametres);
+            if (Array.isArray(data.salles)) this.sallesConfig = data.salles;
+            if (Array.isArray(data.creneaux) && data.creneaux.length) this.creneaux = data.creneaux;
 
             this.afficherProfesseurs();
             this.updateStats();
@@ -397,6 +950,9 @@ class ApplicationAffectation {
             reserves: this.reserves,
             type_examen: this.type_examen,
             parametres: this.lireParametres(),
+            salles: this.sallesConfig,
+            creneaux: this.creneaux,
+            sessions: this.sessions,
             etablissement: this.lireEtablissement()
         };
     }
@@ -555,6 +1111,7 @@ class ApplicationAffectation {
                 return arr;
             };
 
+            this.memoriser('عدم التوفر العشوائي');
             if (mode === 'replace') profsCibles.forEach(p => { p.indisponibilites = []; });
 
             // Charge de chaque unité = nb de profs déjà indisponibles dessus (pour équilibrer)
@@ -586,13 +1143,7 @@ class ApplicationAffectation {
             // Nombre minimum de profs encore disponibles sur une même période
             const minDispo = Math.min(...jours.flatMap(j => [...j.periodes].map(p =>
                 this.professeurs.filter(prof => !this.estIndisponible(prof, j.date, p)).length)));
-            Swal.fire({
-                title: 'تم التوزيع',
-                html: `تم إعطاء عدم التوفر لـ ${profsCibles.length} أستاذ.<br>` +
-                      `أقل عدد من الأساتذة المتوفرين في نفس الفترة: <b>${minDispo}</b>`,
-                icon: 'success'
-            });
-            this.updateStatus('تم التوزيع العشوائي لعدم التوفر');
+            this.toast(`تم إعطاء عدم التوفر لـ ${profsCibles.length} أستاذ • أقل عدد متوفر في نفس الفترة: <b>${minDispo}</b>`, { annulable: true });
         });
     }
 
@@ -651,6 +1202,8 @@ class ApplicationAffectation {
             try { etab = JSON.parse(localStorage.getItem('affectation_etablissement')); } catch (e) { etab = null; }
         }
         if (!etab) { this.majApercuEtablissement(); return; }
+        // L'ancienne valeur par défaut « مدير المؤسسة » devient « المسؤول » (ce n'est pas toujours le directeur qui signe)
+        if (etab.directeur === 'مدير المؤسسة') etab = { ...etab, directeur: 'المسؤول' };
         const ids = {
             faculty: 'faculty', facultyName: 'facultyName', universityName: 'universityName',
             ecoleName: 'ecoleName', academicYear: 'academicYear', ville: 'etabVille',
@@ -886,7 +1439,7 @@ class ApplicationAffectation {
             this.sauverEtablissement();
         }
         this.closeModal('convocationModal');
-        Swal.fire('تم', `تم حفظ ${pages.length} استدعاء في ملف PDF`, 'success');
+        this.toast(`تم حفظ ${pages.length} استدعاء في ملف PDF`);
     }
 
     // Transforme un document HTML en PDF (application desktop) ou ouvre l'impression (navigateur).
@@ -1032,7 +1585,7 @@ class ApplicationAffectation {
                         </div>
                     </div>
                     <div class="signature">
-                        <div class="qualite">${e(etab.directeur || 'مدير المؤسسة')}</div>
+                        <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
                         ${etab.directeurNom ? `<div class="nom-dir">${e(etab.directeurNom)}</div>` : ''}
                         <div class="zone">التوقيع والخاتم</div>
                     </div>
@@ -1166,6 +1719,174 @@ ${pages.map((p, i) => page(p, i)).join('\n')}
 </html>`;
     }
 
+    // ========== FEUILLES D'ÉMARGEMENT (PDF) ==========
+
+    ouvrirEmargement() {
+        if (!this.affectations || this.affectations.length === 0) {
+            Swal.fire('تنبيه', 'لا يوجد توزيع بعد. يرجى توليد التوزيع أولاً', 'warning');
+            return;
+        }
+        const e = t => this.echapper(t);
+        const seances = this.donneesExport('tous');
+        const jours = [];
+        seances.forEach(m => {
+            let j = jours.find(x => this.normaliserDate(x.date) === this.normaliserDate(m.date));
+            if (!j) { j = { date: m.date, jour: m.jour, n: 0 }; jours.push(j); }
+            j.n++;
+        });
+        document.getElementById('emargementPortee').innerHTML =
+            `<option value="tous">جميع الحصص (${seances.length} حصة)</option>` +
+            `<optgroup label="حسب اليوم">${jours.map(j => `<option value="jour:${e(j.date)}">${e(j.jour)} ${e(j.date)} — ${j.n} حصة</option>`).join('')}</optgroup>` +
+            `<optgroup label="حسب المادة">${seances.map(m => `<option value="matiere:${e(m.nom)}">${e(m.nom)} — ${e(m.date)}</option>`).join('')}</optgroup>`;
+        this.showModal('emargementModal');
+    }
+
+    async genererEmargement() {
+        const choix = document.getElementById('emargementPortee').value;
+        const seances = this.donneesExport('tous').filter(m => choix === 'tous'
+            || (choix.startsWith('jour:') && this.normaliserDate(m.date) === this.normaliserDate(choix.slice(5)))
+            || (choix.startsWith('matiere:') && m.nom === choix.slice(8)));
+        if (seances.length === 0) return;
+        this.sauverEtablissement();
+        const html = this.documentEmargement(seances, {
+            reserves: document.getElementById('emargementReserves').checked,
+            sortie: document.getElementById('emargementSortie').checked
+        });
+        const suffixe = choix === 'tous' ? '' : '_' + choix.split(':').slice(1).join(':');
+        const nom = `أوراق_التوقيع${suffixe}`.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '_') + '.pdf';
+        const ok = await this.imprimerDocument(html, nom, document.getElementById('generateEmargementBtn'));
+        if (ok) {
+            this.closeModal('emargementModal');
+            this.toast(`تم حفظ أوراق التوقيع (${seances.length} حصة)`);
+        }
+    }
+
+    documentEmargement(seances, opts) {
+        const e = t => this.echapper(t);
+        const etab = this.lireEtablissement();
+        const base = location.href.replace(/[^/]*$/, '');
+        const typeExamen = this.type_examen || 'الامتحان';
+        const numero = nom => (this.professeurs.find(p => p.nom === nom) || {}).numero || '';
+        const colsVides = opts.sortie ? '<td></td><td></td><td></td>' : '<td></td><td></td>';
+
+        const page = m => {
+            let n = 0;
+            const lignesSalles = m.salles.map(s => s.profs.map((prof, k) => `
+                <tr class="${k === 0 ? 'debut-salle' : ''}">
+                    ${k === 0 ? `<td class="salle" rowspan="${s.profs.length}">${e(s.salle)}</td>` : ''}
+                    <td class="c">${++n}</td>
+                    <td class="nom">${e(prof)}</td>
+                    <td class="c">${e(numero(prof)) || '—'}</td>
+                    ${colsVides}
+                </tr>`).join('')).join('');
+            const lignesRes = opts.reserves && m.reserves.length ? m.reserves.map((prof, k) => `
+                <tr class="reserve${k === 0 ? ' debut-salle' : ''}">
+                    ${k === 0 ? `<td class="salle" rowspan="${m.reserves.length}">الاحتياط</td>` : ''}
+                    <td class="c">${++n}</td>
+                    <td class="nom">${e(prof)}</td>
+                    <td class="c">${e(numero(prof)) || '—'}</td>
+                    ${colsVides}
+                </tr>`).join('') : '';
+            return `
+            <section class="page">
+                ${this.enteteDocument(etab)}
+                <div class="titre">
+                    <h1>ورقة توقيع الحراس</h1>
+                    <div class="infos">
+                        <span><b>${e(m.nom)}</b></span>
+                        <span>${e(m.jour)} <bdi dir="ltr">${e(m.date)}</bdi></span>
+                        <span class="ltr">${e(m.debut)}${m.fin ? ' - ' + e(m.fin) : ''}</span>
+                        <span>${e(typeExamen)}</span>
+                    </div>
+                </div>
+                <table class="emarg">
+                    <thead>
+                        <tr>
+                            <th style="width:13%">القاعة</th>
+                            <th class="c" style="width:6%">ر.ت</th>
+                            <th style="width:${opts.sortie ? 27 : 33}%">اسم الأستاذ(ة)</th>
+                            <th class="c" style="width:13%">رقم التأجير</th>
+                            <th class="c" style="width:12%">ساعة الحضور</th>
+                            ${opts.sortie ? '<th class="c" style="width:12%">ساعة الخروج</th>' : ''}
+                            <th class="c">التوقيع</th>
+                        </tr>
+                    </thead>
+                    <tbody>${lignesSalles}${lignesRes}</tbody>
+                </table>
+                <div class="pied">
+                    <div class="obs">
+                        <div class="obs-titre">ملاحظات (غياب، تأخر، تعويض...):</div>
+                        <div class="ligne"></div><div class="ligne"></div>
+                    </div>
+                    <div class="signature">
+                        <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
+                        ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
+                        <div class="zone"></div>
+                    </div>
+                </div>
+            </section>`;
+        };
+
+        return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<base href="${e(base)}">
+<title>أوراق توقيع الحراس</title>
+<link rel="stylesheet" href="vendor/cairo/cairo.css">
+<style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; color: #1d2939; font-size: 10.5pt; line-height: 1.5;
+           -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    /* Une séance par page ; si elle a beaucoup de salles, elle continue sur la suivante (en-tête du tableau répété) */
+    .page { width: 210mm; padding: 10mm 13mm 9mm; position: relative; page-break-after: always; break-after: page;
+            box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    .page:last-child { page-break-after: auto; break-after: auto; }
+    .page::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 3.5mm; background: #14325c;
+                    border-bottom: 1mm solid #c9a227; }
+    .entete { display: flex; justify-content: space-between; align-items: center; margin-top: 1mm;
+              padding-bottom: 2.5mm; border-bottom: 1.5px solid #14325c; }
+    .inst { font-size: 8.5pt; line-height: 1.45; color: #344054; }
+    .inst .royaume { font-weight: 700; font-size: 9.5pt; color: #14325c; }
+    .inst .ecole { font-weight: 700; color: #14325c; }
+    .entete .logo img { max-height: 16mm; max-width: 32mm; object-fit: contain; }
+    .meta { font-size: 9pt; text-align: left; }
+    .meta span { color: #667085; }
+    .titre { text-align: center; margin: 4mm 0 3.5mm; }
+    .titre h1 { font-size: 17pt; color: #14325c; line-height: 1.3; }
+    .infos { display: inline-flex; gap: 0; margin-top: 1.5mm; border: 1px solid #14325c; border-radius: 999px; overflow: hidden; }
+    .infos span { padding: 0.6mm 5mm; font-size: 10pt; border-left: 1px solid #d0d5dd; }
+    .infos span:last-child { border-left: none; }
+    .infos span:first-child { background: #14325c; color: #fff; }
+    .ltr { direction: ltr; unicode-bidi: isolate; }
+    table.emarg { width: 100%; border-collapse: collapse; }
+    .emarg thead { display: table-header-group; }
+    .emarg th { background: #14325c; color: #fff; font-weight: 600; padding: 1.6mm 2mm; border: 1px solid #14325c;
+                text-align: right; font-size: 9.5pt; white-space: nowrap; }
+    .emarg td { border: 1px solid #c9d1dc; padding: 0 2mm; height: 9mm; vertical-align: middle; }
+    .emarg tr { break-inside: avoid; page-break-inside: avoid; }
+    .emarg .c, .emarg th.c { text-align: center; }
+    .emarg td.salle { font-weight: 700; color: #14325c; background: #eef3fb; text-align: center; }
+    .emarg tr.debut-salle td { border-top: 1.6px solid #14325c; }
+    .emarg td.nom { font-weight: 600; }
+    .emarg tr.reserve td { background: #fdf8ee; }
+    .emarg tr.reserve td.salle { background: #fdf3e2; color: #a46200; }
+    .pied { display: flex; justify-content: space-between; gap: 10mm; margin-top: 5mm; break-inside: avoid; page-break-inside: avoid; }
+    .obs { flex: 1; font-size: 9.5pt; color: #475467; }
+    .obs-titre { font-weight: 600; margin-bottom: 1mm; }
+    .obs .ligne { border-bottom: 1px dotted #98a2b3; height: 8mm; }
+    .signature { text-align: center; min-width: 58mm; font-size: 10pt; }
+    .signature .qualite { font-weight: 700; color: #14325c; }
+    .signature .zone { margin-top: 1.5mm; height: 20mm; border: 1px solid #d0d5dd; border-radius: 6px; }
+</style>
+</head>
+<body>
+${seances.map(page).join('\n')}
+</body>
+</html>`;
+    }
+
     // ========== PLANNING D'AFFICHAGE (PDF) ==========
 
     // Jours d'examen avec, pour chacun, ses séances (salles -> surveillants, réserves)
@@ -1223,7 +1944,7 @@ ${pages.map((p, i) => page(p, i)).join('\n')}
         const ok = await this.imprimerDocument(html, nom, document.getElementById('generatePlanningBtn'));
         if (ok) {
             this.closeModal('planningModal');
-            Swal.fire('تم', `تم حفظ جدول الحراسة (${jours.length} صفحة)`, 'success');
+            this.toast(`تم حفظ جدول الحراسة (${jours.length} صفحة)`);
         }
     }
 
@@ -1274,7 +1995,7 @@ ${pages.map((p, i) => page(p, i)).join('\n')}
                     ${opts.signature ? `
                     <div class="signature">
                         <div>${etab.ville ? `حرر بـ ${e(etab.ville)} في ` : 'بتاريخ '}<bdi dir="ltr">${aujourdhui}</bdi></div>
-                        <div class="qualite">${e(etab.directeur || 'مدير المؤسسة')}</div>
+                        <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
                         ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
                     </div>` : ''}
                 </footer>
@@ -1342,27 +2063,72 @@ ${jours.map(page).join('\n')}
     afficherProfesseurs() {
         const tbody = document.getElementById('professorsTableBody');
         tbody.innerHTML = '';
-        
-        this.professeurs.forEach((prof, index) => {
-            const indispoText = prof.indisponibilites && prof.indisponibilites.length > 0 
-                ? prof.indisponibilites.map(([jour, periode]) => `${jour}-${periode === 'matin' ? 'صباح' : 'مساء'}`).join(', ')
+        const e = t => this.echapper(t);
+        const nbIndispo = p => (p.indisponibilites || []).length;
+        const statut = p => p.exempte ? 2 : (nbIndispo(p) ? 1 : 0);
+
+        // Recherche (sans tenir compte des voyelles courtes ni des formes de alef/ya/ta marbouta)
+        const normaliser = t => String(t || '').toLowerCase()
+            .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim();
+        const recherche = normaliser(document.getElementById('profSearch')?.value);
+        const filtre = document.getElementById('profFilter')?.value || 'tous';
+
+        let lignes = this.professeurs.map((prof, index) => ({ prof, index })).filter(({ prof }) => {
+            if (recherche && !normaliser(`${prof.nom} ${prof.matiere} ${prof.numero || ''}`).includes(recherche)) return false;
+            if (filtre === 'dispo') return !prof.exempte && nbIndispo(prof) === 0;
+            if (filtre === 'indispo') return nbIndispo(prof) > 0;
+            if (filtre === 'exempte') return !!prof.exempte;
+            if (filtre === 'sansMatiere') return !String(prof.matiere || '').trim();
+            return true;
+        });
+
+        const { cle, sens } = this.triProfs || {};
+        if (cle) {
+            const valeur = ({ prof }) => cle === 'indispo' ? nbIndispo(prof)
+                : cle === 'statut' ? statut(prof) : String(prof[cle] || '');
+            lignes.sort((a, b) => {
+                const va = valeur(a), vb = valeur(b);
+                const r = typeof va === 'number' ? va - vb : va.localeCompare(vb, 'ar', { numeric: true });
+                return r * sens;
+            });
+        }
+        document.querySelectorAll('#professorsTable th.sortable').forEach(th => {
+            th.classList.toggle('tri-asc', th.dataset.sort === cle && sens === 1);
+            th.classList.toggle('tri-desc', th.dataset.sort === cle && sens === -1);
+        });
+
+        lignes.forEach(({ prof, index }) => {
+            const indispoText = nbIndispo(prof)
+                ? prof.indisponibilites.map(([jour, periode]) => `${e(jour)}-${periode === 'matin' ? 'صباح' : 'مساء'}`).join(', ')
                 : 'لا يوجد';
-            
-            const statut = prof.indisponibilites && prof.indisponibilites.length > 0 
-                ? '<span class="status-badge status-unavailable">غير متاح</span>'
-                : '<span class="status-badge status-available">متاح</span>';
-            
+            const badge = prof.exempte
+                ? `<span class="status-badge status-exempt" title="${e(prof.motifExemption || '')}">معفى${prof.motifExemption ? ' — ' + e(prof.motifExemption) : ''}</span>`
+                : nbIndispo(prof)
+                    ? '<span class="status-badge status-unavailable">غير متاح</span>'
+                    : '<span class="status-badge status-available">متاح</span>';
             const tr = document.createElement('tr');
             tr.dataset.index = index;
+            if (index === this.selectedProfessorIndex) tr.classList.add('selected-row');
+            if (prof.exempte) tr.classList.add('row-exempt');
             tr.innerHTML = `
-                <td>${prof.nom}</td>
-                <td>${prof.matiere}</td>
-                <td>${prof.numero || ''}</td>
+                <td>${e(prof.nom)}</td>
+                <td>${e(prof.matiere)}</td>
+                <td>${e(prof.numero || '')}</td>
                 <td>${indispoText}</td>
-                <td>${statut}</td>
+                <td>${badge}</td>
             `;
             tbody.appendChild(tr);
         });
+
+        const info = document.getElementById('profCountInfo');
+        if (info) {
+            info.textContent = lignes.length === this.professeurs.length
+                ? `${this.professeurs.length} أستاذ`
+                : `عرض ${lignes.length} من ${this.professeurs.length}`;
+        }
+        if (lignes.length === 0 && this.professeurs.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="empty-row">لا توجد نتائج مطابقة للبحث.</td></tr>';
+        }
     }
 
     selectProfessorRow(row) {
@@ -1383,11 +2149,14 @@ ${jours.map(page).join('\n')}
             document.getElementById('fullName').value = professor.nom || '';
             document.getElementById('subject').value = professor.matiere || '';
             document.getElementById('rentalNumber').value = professor.numero || '';
+            document.getElementById('exemptCheck').checked = !!professor.exempte;
+            document.getElementById('exemptReason').value = professor.motifExemption || '';
         } else {
             title.textContent = 'إضافة أستاذ جديد';
             form.reset();
         }
-        
+        this.majChampExemption();
+                
         this.showModal('professorModal');
     }
 
@@ -1401,16 +2170,21 @@ ${jours.map(page).join('\n')}
             return;
         }
         
+        const exempte = document.getElementById('exemptCheck').checked;
+        const modification = this.selectedProfessorIndex !== null && document.getElementById('modalTitle').textContent === 'تعديل الأستاذ';
+        this.memoriser(modification ? `تعديل ${nom}` : `إضافة ${nom}`);
         const professeur = {
             nom: nom,
             matiere: matiere,
             numero: numero,
-            indisponibilites: []
+            indisponibilites: [],
+            exempte,
+            motifExemption: exempte ? document.getElementById('exemptReason').value.trim() : ''
         };
-        
+
         if (this.selectedProfessorIndex !== null && document.getElementById('modalTitle').textContent === 'تعديل الأستاذ') {
-            professeur.indisponibilites = this.professeurs[this.selectedProfessorIndex].indisponibilites || [];
-            this.professeurs[this.selectedProfessorIndex] = professeur;
+            const ancien = this.professeurs[this.selectedProfessorIndex];
+            this.professeurs[this.selectedProfessorIndex] = { ...ancien, ...professeur, indisponibilites: ancien.indisponibilites || [] };
         } else {
             this.professeurs.push(professeur);
         }
@@ -1421,7 +2195,45 @@ ${jours.map(page).join('\n')}
         this.closeModal('professorModal');
         this.selectedProfessorIndex = null;
         
-        Swal.fire('نجاح', 'تم حفظ الأستاذ بنجاح', 'success');
+        this.toast(`تم حفظ الأستاذ <b>${this.echapper(nom)}</b>`, { annulable: true });
+    }
+
+    majChampExemption() {
+        document.getElementById('exemptReasonGroup').style.display =
+            document.getElementById('exemptCheck').checked ? '' : 'none';
+    }
+
+    // Bouton « إعفاء من الحراسة » : bascule l'exemption du professeur sélectionné
+    async basculerExemption() {
+        if (this.selectedProfessorIndex === null) {
+            Swal.fire('تنبيه', 'يرجى اختيار أستاذ أولاً', 'warning');
+            return;
+        }
+        const prof = this.professeurs[this.selectedProfessorIndex];
+        if (prof.exempte) {
+            this.memoriser(`إلغاء إعفاء ${prof.nom}`);
+            prof.exempte = false;
+            prof.motifExemption = '';
+        } else {
+            const res = await Swal.fire({
+                title: `إعفاء ${prof.nom} من الحراسة`,
+                input: 'text',
+                inputLabel: 'سبب الإعفاء (اختياري)',
+                inputPlaceholder: 'مثال: المدير، الحارس العام، رخصة مرضية',
+                showCancelButton: true,
+                confirmButtonText: 'إعفاء',
+                cancelButtonText: 'إلغاء'
+            });
+            if (!res.isConfirmed) return;
+            this.memoriser(`إعفاء ${prof.nom}`);
+            prof.exempte = true;
+            prof.motifExemption = (res.value || '').trim();
+        }
+        this.afficherProfesseurs();
+        this.updateStats();
+        this.saveToLocalStorage();
+        this.toast((prof.exempte ? `تم إعفاء <b>${this.echapper(prof.nom)}</b> من الحراسة` : `لم يعد <b>${this.echapper(prof.nom)}</b> معفى`) +
+            (this.affectations.length ? ' — أعد توليد التوزيع ليؤخذ بعين الاعتبار' : ''), { annulable: true });
     }
 
     modifierProfesseur() {
@@ -1439,24 +2251,14 @@ ${jours.map(page).join('\n')}
             return;
         }
         
-        Swal.fire({
-            title: 'تأكيد الحذف',
-            text: 'هل أنت متأكد من حذف هذا الأستاذ؟',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'نعم، احذف',
-            cancelButtonText: 'إلغاء',
-            confirmButtonColor: '#d33'
-        }).then((result) => {
-            if (result.isConfirmed) {
-                this.professeurs.splice(this.selectedProfessorIndex, 1);
-                this.afficherProfesseurs();
-                this.updateStats();
-                this.saveToLocalStorage();
-                this.selectedProfessorIndex = null;
-                Swal.fire('نجاح', 'تم حذف الأستاذ بنجاح', 'success');
-            }
-        });
+        const nom = this.professeurs[this.selectedProfessorIndex].nom;
+        this.memoriser(`حذف ${nom}`);
+        this.professeurs.splice(this.selectedProfessorIndex, 1);
+        this.afficherProfesseurs();
+        this.updateStats();
+        this.saveToLocalStorage();
+        this.selectedProfessorIndex = null;
+        this.toast(`تم حذف <b>${this.echapper(nom)}</b>`, { annulable: true });
     }
 
     supprimerTousLesProfesseurs() {
@@ -1474,7 +2276,7 @@ ${jours.map(page).join('\n')}
                         ⚠️ سيتم حذف ${this.professeurs.length} أستاذ من القائمة!
                     </p>
                     <p style="margin-top: 15px; color: #666;">
-                        هذه العملية لا يمكن التراجع عنها.
+                        يمكنك التراجع عن هذه العملية بزر «تراجع».
                     </p>
                 </div>
             `,
@@ -1487,6 +2289,7 @@ ${jours.map(page).join('\n')}
         }).then((result) => {
             if (result.isConfirmed) {
                 const count = this.professeurs.length;
+                this.memoriser('حذف جميع الأساتذة');
                 this.professeurs = [];
                 this.affectations = [];
                 this.reserves = [];
@@ -1502,13 +2305,8 @@ ${jours.map(page).join('\n')}
                 const nonAffectesSection = document.getElementById('nonAffectesSection');
                 if (nonAffectesSection) nonAffectesSection.remove();
                 
-                Swal.fire({
-                    title: 'نجاح',
-                    text: `تم حذف جميع الأساتذة (${count} أستاذ) بنجاح`,
-                    icon: 'success',
-                    timer: 3000,
-                    showConfirmButton: true
-                });
+                this.rafraichirResultats();
+                this.toast(`تم حذف جميع الأساتذة (${count} أستاذ)`, { annulable: true });
             }
         });
     }
@@ -1557,12 +2355,13 @@ ${jours.map(page).join('\n')}
             if (soir) indisponibilites.push([jour, 'soir']);
         });
         
+        this.memoriser(`عدم توفر ${this.professeurs[this.selectedProfessorIndex].nom}`);
         this.professeurs[this.selectedProfessorIndex].indisponibilites = indisponibilites;
         this.afficherProfesseurs();
         this.updateStats();
         this.saveToLocalStorage();
         this.closeModal('unavailabilityModal');
-        Swal.fire('نجاح', 'تم تحديث عدم التوفر بنجاح', 'success');
+        this.toast('تم تحديث عدم التوفر', { annulable: true });
     }
 
     supprimerIndisponibilite() {
@@ -1605,13 +2404,14 @@ ${jours.map(page).join('\n')}
         }).then((result) => {
             if (result.isConfirmed && result.value.length > 0) {
                 const indices = result.value.sort((a, b) => b - a);
+                this.memoriser(`حذف عدم توفر ${professeur.nom}`);
                 indices.forEach(index => {
                     professeur.indisponibilites.splice(index, 1);
                 });
                 this.afficherProfesseurs();
                 this.updateStats();
                 this.saveToLocalStorage();
-                Swal.fire('نجاح', `تم حذف ${indices.length} فترة عدم توفر`, 'success');
+                this.toast(`تم حذف ${indices.length} فترة عدم توفر`, { annulable: true });
             }
         });
     }
@@ -1704,19 +2504,19 @@ ${jours.map(page).join('\n')}
                             allowOutsideClick: false,
                             didOpen: () => {
                                 document.getElementById('ajouterBtn').addEventListener('click', () => {
-                                    this.professeurs.push(...nouveauxProfs);
+                                    this.memoriser('استيراد Excel'); this.professeurs.push(...nouveauxProfs);
                                     this.finaliserImportExcel(nouveauxProfs.length, 'إضافة');
                                     Swal.close();
                                 });
                                 document.getElementById('remplacerBtn').addEventListener('click', () => {
-                                    this.professeurs = nouveauxProfs;
+                                    this.memoriser('استيراد Excel'); this.professeurs = nouveauxProfs;
                                     this.finaliserImportExcel(nouveauxProfs.length, 'استبدال');
                                     Swal.close();
                                 });
                             }
                         });
                     } else {
-                        this.professeurs = nouveauxProfs;
+                        this.memoriser('استيراد Excel'); this.professeurs = nouveauxProfs;
                         this.finaliserImportExcel(nouveauxProfs.length, 'إضافة');
                     }
                     
@@ -1735,16 +2535,9 @@ ${jours.map(page).join('\n')}
         this.saveToLocalStorage();
         
         const matieres = this.obtenirListeMatieres();
-        let message = `تم ${operation} ${count} أستاذ بنجاح!`;
-        
-        if (matieres.length > 0) {
-            message += `\n\n📚 تم اكتشاف ${matieres.length} مادة:`;
-            matieres.slice(0, 5).forEach(([matiere, count]) => {
-                message += `\n• ${matiere} (${count} أستاذ)`;
-            });
-            if (matieres.length > 5) message += '\n...';
-        }
-        Swal.fire('نجاح', message, 'success');
+        const message = `تم ${operation} <b>${count}</b> أستاذ` +
+            (matieres.length ? ` • ${matieres.length} مادة مكتشفة` : '');
+        this.toast(message, { annulable: true });
     }
 
     // ========== GESTION DES MATIÈRES ==========
@@ -1824,13 +2617,12 @@ ${jours.map(page).join('\n')}
         for (let i = 0; i < nbrMatieres; i++) {
             if (i < this.matieres.length) {
                 this.matieres[i].nom = matieresArray[i];
-                this.matieres[i].date = `${(i % 30) + 1}/12/2024`;
             }
         }
         
         this.remplirFormulaireMatieres();
         this.closeModal('subjectsExtractModal');
-        Swal.fire('نجاح', `تم تحميل ${nbrMatieres} مادة من قائمة الأساتذة`, 'success');
+        this.toast(`تم تحميل ${nbrMatieres} مادة من قائمة الأساتذة`);
     }
 
     supprimerMatieresSelectionnees() {
@@ -1853,6 +2645,7 @@ ${jours.map(page).join('\n')}
             confirmButtonColor: '#d33'
         }).then((result) => {
             if (result.isConfirmed) {
+                this.memoriser(`حذف ${matieresArray.length} مادة`);
                 const matieresASupprimer = new Set(matieresArray);
                 this.matieres = this.matieres.filter(matiere => !matieresASupprimer.has(matiere.nom));
                 document.getElementById('subjectCount').value = this.matieres.length;
@@ -1860,7 +2653,7 @@ ${jours.map(page).join('\n')}
                 this.remplirFormulaireMatieres();
                 this.saveToLocalStorage();
                 this.closeModal('subjectsExtractModal');
-                Swal.fire('نجاح', `تم حذف ${matieresArray.length} مادة من قائمة المواد فقط`, 'success');
+                this.toast(`تم حذف ${matieresArray.length} مادة من قائمة المواد`, { annulable: true });
             }
         });
     }
@@ -1893,17 +2686,20 @@ ${jours.map(page).join('\n')}
                 return;
             }
             
+            container.appendChild(this.barreCreneaux());
             const table = document.createElement('table');
-            table.className = 'data-table';
+            table.className = 'data-table subjects-table';
             table.innerHTML = `
                 <thead>
                     <tr>
                         <th>اسم المادة</th>
                         <th>تاريخ الامتحان</th>
+                        <th>توقيت جاهز</th>
                         <th>الفترة</th>
                         <th>وقت البدء</th>
                         <th>وقت الانتهاء</th>
                         <th>المدة</th>
+                        <th></th>
                     </tr>
                 </thead>
                 <tbody id="subjectsTableBody"></tbody>
@@ -1938,6 +2734,7 @@ ${jours.map(page).join('\n')}
                 tr.innerHTML = `
                     <td><input type="text" class="form-control" data-field="nom" data-index="${i}" value="${matiere.nom || ''}"></td>
                     <td><input type="date" class="form-control" data-field="date" data-index="${i}" value="${this.dateVersIso(matiere.date)}"></td>
+                    <td>${this.selectCreneau(i, matiere)}</td>
                     <td>
                         <select class="form-control" data-field="periode" data-index="${i}">
                             <option value="صباح" ${matiere.periode === 'صباح' ? 'selected' : ''}>صباح</option>
@@ -1946,14 +2743,29 @@ ${jours.map(page).join('\n')}
                     </td>
                     <td><input type="time" class="form-control" data-field="heure_debut" data-index="${i}" value="${matiere.heure_debut}"></td>
                     <td><input type="time" class="form-control" data-field="heure_fin" data-index="${i}" value="${matiere.heure_fin}"></td>
-                    <td><input type="text" class="form-control" data-field="duree" data-index="${i}" value="${matiere.duree}" readonly></td>
+                    <td><input type="text" class="form-control" data-field="duree" data-index="${i}" value="${matiere.duree || ''}" readonly></td>
+                    <td class="row-actions">
+                        <button type="button" class="btn-mini dup-matiere" data-index="${i}" title="نسخ هذا السطر أسفله">نسخ</button>
+                        <button type="button" class="btn-mini danger del-matiere" data-index="${i}" title="حذف هذه المادة">حذف</button>
+                    </td>
                 `;
                 tbody.appendChild(tr);
             });
             
+            tbody.addEventListener('click', (e) => {
+                const dup = e.target.closest('.dup-matiere');
+                if (dup) { this.dupliquerMatiere(parseInt(dup.dataset.index, 10)); return; }
+                const del = e.target.closest('.del-matiere');
+                if (del) this.supprimerLigneMatiere(parseInt(del.dataset.index, 10));
+            });
+
             tbody.addEventListener('change', (e) => {
                 const target = e.target;
                 const index = parseInt(target.dataset.index);
+                if (target.classList.contains('creneau-select')) {
+                    if (target.value) this.appliquerCreneau(index, target.value);
+                    return;
+                }
                 if (!isNaN(index) && index >= 0 && index < this.matieres.length) {
                     if (target.dataset.field === 'periode') {
                         this.updateHeuresPeriode(index, target.value);
@@ -1961,6 +2773,7 @@ ${jours.map(page).join('\n')}
                         this.calculerDuree(index);
                     }
                     this.sauvegarderMatiere(index);
+                    this.majSelectCreneau(index);
                 }
             });
             
@@ -2028,6 +2841,110 @@ ${jours.map(page).join('\n')}
         this.saveToLocalStorage();
     }
 
+    // ---------- Horaires prédéfinis ----------
+
+    texteCreneau(c) { return `${c.debut} - ${c.fin}`; }
+
+    selectCreneau(i, m) {
+        const actuel = this.creneaux.findIndex(c => c.debut === m.heure_debut && c.fin === m.heure_fin);
+        return `<select class="form-control creneau-select" data-index="${i}">
+            <option value="">${actuel < 0 ? 'توقيت مخصص' : 'اختر...'}</option>
+            ${this.creneaux.map((c, k) => `<option value="${k}"${k === actuel ? ' selected' : ''}>${this.texteCreneau(c)}</option>`).join('')}
+        </select>`;
+    }
+
+    majSelectCreneau(i) {
+        const sel = document.querySelector(`#subjectsTableBody .creneau-select[data-index="${i}"]`);
+        if (sel) sel.outerHTML = this.selectCreneau(i, this.matieres[i]);
+    }
+
+    appliquerCreneau(index, k) {
+        const c = this.creneaux[parseInt(k, 10)];
+        const m = this.matieres[index];
+        if (!c || !m) return;
+        m.heure_debut = c.debut;
+        m.heure_fin = c.fin;
+        m.periode = (this.minutes(c.debut) ?? 0) < 13 * 60 ? 'صباح' : 'مساء';
+        const val = (f, v) => { const el = document.querySelector(`#subjectsTableBody [data-field="${f}"][data-index="${index}"]`); if (el) el.value = v; };
+        val('heure_debut', c.debut); val('heure_fin', c.fin); val('periode', m.periode);
+        this.calculerDuree(index);
+        this.saveToLocalStorage();
+    }
+
+    // Barre des horaires prédéfinis (au-dessus du tableau des matières)
+    barreCreneaux() {
+        const barre = document.createElement('div');
+        barre.className = 'creneaux-bar';
+        const rendre = () => {
+            barre.innerHTML = `
+                <span class="creneaux-label">التوقيتات الجاهزة:</span>
+                ${this.creneaux.map((c, k) => `<span class="creneau-chip ltr">${this.texteCreneau(c)}<button type="button" data-k="${k}" title="حذف">×</button></span>`).join('')}
+                <span class="creneau-ajout">
+                    <input type="time" class="form-control creneau-debut" value="08:00">
+                    <span>إلى</span>
+                    <input type="time" class="form-control creneau-fin" value="10:00">
+                    <button type="button" class="btn-mini creneau-add">+ إضافة توقيت</button>
+                </span>
+                <button type="button" class="btn-mini creneau-tous" title="تطبيق التوقيت المختار على جميع المواد">تطبيق على الكل...</button>`;
+        };
+        rendre();
+        barre.addEventListener('click', async (e) => {
+            const suppr = e.target.closest('.creneau-chip button');
+            if (suppr) {
+                this.creneaux.splice(parseInt(suppr.dataset.k, 10), 1);
+            } else if (e.target.closest('.creneau-add')) {
+                const debut = barre.querySelector('.creneau-debut').value, fin = barre.querySelector('.creneau-fin').value;
+                if (!debut || !fin || this.minutes(fin) <= this.minutes(debut)) {
+                    Swal.fire('تنبيه', 'ساعة النهاية يجب أن تكون بعد ساعة البداية', 'warning');
+                    return;
+                }
+                if (this.creneaux.some(c => c.debut === debut && c.fin === fin)) return;
+                this.creneaux.push({ debut, fin });
+                this.creneaux.sort((a, b) => this.minutes(a.debut) - this.minutes(b.debut) || this.minutes(a.fin) - this.minutes(b.fin));
+            } else if (e.target.closest('.creneau-tous')) {
+                const res = await Swal.fire({
+                    title: 'تطبيق توقيت على جميع المواد',
+                    input: 'select',
+                    inputOptions: Object.fromEntries(this.creneaux.map((c, k) => [k, this.texteCreneau(c)])),
+                    showCancelButton: true, confirmButtonText: 'تطبيق', cancelButtonText: 'إلغاء'
+                });
+                if (!res.isConfirmed || res.value === '') return;
+                this.memoriser('تطبيق توقيت على جميع المواد');
+                this.matieres.forEach((_, i) => this.appliquerCreneau(i, res.value));
+                this.genererFormulaireMatieres();
+                this.toast(`تم تطبيق التوقيت ${this.texteCreneau(this.creneaux[res.value])} على جميع المواد`, { annulable: true });
+                return;
+            } else return;
+            this.saveToLocalStorage();
+            rendre();
+            document.querySelectorAll('#subjectsTableBody .creneau-select').forEach(sel => this.majSelectCreneau(parseInt(sel.dataset.index, 10)));
+        });
+        return barre;
+    }
+
+    dupliquerMatiere(index) {
+        const m = this.matieres[index];
+        if (!m) return;
+        this.memoriser(`نسخ المادة ${m.nom || index + 1}`);
+        this.matieres.splice(index + 1, 0, { ...m, nom: m.nom ? `${m.nom} (2)` : '' });
+        document.getElementById('subjectCount').value = this.matieres.length;
+        this.genererFormulaireMatieres();
+        const champ = document.querySelector(`#subjectsTableBody [data-field="nom"][data-index="${index + 1}"]`);
+        if (champ) { champ.focus(); champ.select(); }
+        this.toast('تم نسخ السطر — غيّر اسم المادة الجديدة', { annulable: true });
+    }
+
+    supprimerLigneMatiere(index) {
+        const m = this.matieres[index];
+        if (!m) return;
+        this.memoriser(`حذف المادة ${m.nom || index + 1}`);
+        this.matieres.splice(index, 1);
+        document.getElementById('subjectCount').value = this.matieres.length;
+        if (this.matieres.length) this.genererFormulaireMatieres();
+        else { document.getElementById('subjectsFormContainer').innerHTML = ''; this.saveToLocalStorage(); }
+        this.toast(`تم حذف المادة <b>${this.echapper(m.nom || String(index + 1))}</b>`, { annulable: true });
+    }
+
     sauvegarderMatiere(index) {
         if (index >= this.matieres.length) return;
         // Uniquement les champs du formulaire des matières
@@ -2073,12 +2990,13 @@ ${jours.map(page).join('\n')}
         }).then((result) => {
             if (result.isConfirmed) {
                 const index = parseInt(result.value);
+                this.memoriser(`حذف المادة ${this.matieres[index].nom || index + 1}`);
                 this.matieres.splice(index, 1);
                 document.getElementById('subjectCount').value = this.matieres.length;
                 this.genererFormulaireMatieres();
                 this.remplirFormulaireMatieres();
                 this.saveToLocalStorage();
-                Swal.fire('نجاح', 'تم حذف المادة بنجاح', 'success');
+                this.toast('تم حذف المادة', { annulable: true });
             }
         });
     }
@@ -2108,7 +3026,26 @@ ${jours.map(page).join('\n')}
                 return;
             }
             
-            this.salles = Array.from({ length: nbrSalles }, (_, i) => `القاعة ${i + 1}`);
+            this.ajusterSalles();
+            this.salles = this.sallesConfig.map(x => x.nom);
+
+            // Vérifier les données avant de générer ; les erreurs bloquent, les avertissements se confirment
+            const verif = this.verifierAvantGeneration(nbrSalles, nbrProfsSalle, matieresValides);
+            if (verif.erreurs.length || verif.avertissements.length) {
+                this.afficherVerification(verif).then(continuer => {
+                    if (continuer) this.executerGeneration(nbrProfsSalle, matieresValides);
+                });
+                return;
+            }
+            this.executerGeneration(nbrProfsSalle, matieresValides);
+        } catch (error) {
+            Swal.fire('خطأ', `خطأ في التوليد: ${error.message}`, 'error');
+        }
+    }
+
+    executerGeneration(nbrProfsSalle, matieresValides) {
+        try {
+            this.memoriser(this.affectations.length ? 'إعادة توليد التوزيع' : 'توليد التوزيع');
             this.affectations = this.calculerAffectations(nbrProfsSalle, matieresValides);
 
             this.rafraichirResultats();
@@ -2116,12 +3053,135 @@ ${jours.map(page).join('\n')}
 
             const nbRes = parseInt(document.getElementById('reserveCount')?.value, 10) || 0;
             const manque = matieresValides.length * nbRes - this.reserves.length;
-            Swal.fire('نجاح', 'تم توليد التوزيع بنجاح' +
-                (manque > 0 ? `<br><small>تعذر إيجاد ${manque} أستاذ احتياطي (لا يوجد أساتذة متاحون كفاية).</small>` : ''), 'success');
+            this.switchTab('affectations');
+            this.toast('تم توليد التوزيع' +
+                (manque > 0 ? ` • تعذر إيجاد ${manque} أستاذ احتياطي (لا يوجد أساتذة متاحون كفاية)` : ''),
+                { annulable: true, type: manque > 0 ? 'warning' : 'success' });
             
         } catch (error) {
             Swal.fire('خطأ', `خطأ في التوليد: ${error.message}`, 'error');
         }
+    }
+
+    // Contrôle des données avant génération. Retourne { erreurs: [...], avertissements: [...] }
+    // Chaque élément : { texte, onglet } ; onglet = où aller pour corriger.
+    verifierAvantGeneration(nbrSalles, nbrProfsSalle, matieres) {
+        const erreurs = [], avertissements = [];
+        const nbRes = Math.max(0, parseInt(document.getElementById('reserveCount')?.value, 10) || 0);
+        const max = parseInt(document.getElementById('maxPerDay')?.value, 10) || 0;
+        const pasPropreMatiere = document.getElementById('constraint1')?.checked;
+        const actifs = this.professeurs.filter(p => !p.exempte);
+        const parSeance = this.sallesConfig.reduce((t, x) => t + this.besoinSalle(x.nom), 0);
+        const noms = this.sallesConfig.map(x => x.nom.trim());
+        noms.filter((n, i) => noms.indexOf(n) !== i).filter((n, i, a) => a.indexOf(n) === i).forEach(n => {
+            erreurs.push({ texte: `اسم القاعة «${n}» مكرر. يجب أن يكون لكل قاعة اسم مختلف.`, onglet: 'parametres' });
+        });
+        if (noms.some(n => !n)) erreurs.push({ texte: 'توجد قاعة بدون اسم.', onglet: 'parametres' });
+
+        if (actifs.length === 0) {
+            erreurs.push({ texte: 'جميع الأساتذة معفون من الحراسة.', onglet: 'professeurs' });
+        }
+
+        // Matières : nom unique, date, horaires cohérents
+        const vus = new Map();
+        matieres.forEach(m => {
+            const nom = m.nom.trim();
+            vus.set(nom, (vus.get(nom) || 0) + 1);
+            if (!m.date || !this.dateDepuisTexte(m.date)) {
+                erreurs.push({ texte: `مادة «${nom}»: لم يتم تحديد التاريخ.`, onglet: 'parametres' });
+            }
+            const d = this.minutes(m.heure_debut), f = this.minutes(m.heure_fin);
+            if (d === null || f === null) {
+                erreurs.push({ texte: `مادة «${nom}»: توقيت البداية أو النهاية غير محدد.`, onglet: 'parametres' });
+            } else if (f <= d) {
+                erreurs.push({ texte: `مادة «${nom}»: ساعة النهاية (${m.heure_fin}) قبل ساعة البداية (${m.heure_debut}).`, onglet: 'parametres' });
+            }
+        });
+        vus.forEach((n, nom) => {
+            if (n > 1) erreurs.push({ texte: `المادة «${nom}» مكررة ${n} مرات. يجب أن يكون لكل مادة اسم مختلف.`, onglet: 'parametres' });
+        });
+
+        // Séances qui se chevauchent (un prof ne peut pas surveiller les deux)
+        for (let i = 0; i < matieres.length; i++) {
+            for (let j = i + 1; j < matieres.length; j++) {
+                const a = matieres[i], b = matieres[j];
+                if (!a.date || this.normaliserDate(a.date) !== this.normaliserDate(b.date)) continue;
+                const d1 = this.minutes(a.heure_debut), f1 = this.minutes(a.heure_fin);
+                const d2 = this.minutes(b.heure_debut), f2 = this.minutes(b.heure_fin);
+                if ([d1, f1, d2, f2].includes(null)) continue;
+                if (d1 < f2 && d2 < f1) {
+                    avertissements.push({ texte: `«${a.nom}» و«${b.nom}» في نفس اليوم (${a.date}) ويتداخل توقيتهما: يلزم أساتذة أكثر لتغطية الحصتين معا.`, onglet: 'parametres' });
+                }
+            }
+        }
+
+        // Nombre de profs disponibles pour chaque séance
+        matieres.forEach(m => {
+            if (!m.date) return;
+            const dispo = actifs.filter(p => !this.estIndisponible(p, m.date, m.periode) &&
+                !(pasPropreMatiere && String(p.matiere || '').trim() === m.nom)).length;
+            if (dispo < parSeance) {
+                avertissements.push({ texte: `«${m.nom}»: ${dispo} أستاذ متاح فقط لـ ${parSeance} خانة (${nbrSalles} قاعة). ستبقى ${parSeance - dispo} خانة على الأقل فارغة.`, onglet: 'professeurs' });
+            } else if (dispo < parSeance + nbRes) {
+                avertissements.push({ texte: `«${m.nom}»: لا يوجد أساتذة كفاية للاحتياط (${dispo - parSeance} من ${nbRes}).`, onglet: 'parametres' });
+            }
+        });
+
+        // Maximum par jour : capacité de chaque journée
+        if (max > 0) {
+            const parJour = new Map();
+            matieres.forEach(m => {
+                if (!m.date) return;
+                const k = this.normaliserDate(m.date);
+                if (!parJour.has(k)) parJour.set(k, { date: m.date, n: 0 });
+                parJour.get(k).n++;
+            });
+            parJour.forEach(({ date, n }) => {
+                const besoin = n * (parSeance + nbRes);
+                const capacite = actifs.length * Math.min(max, n);
+                if (capacite < besoin) {
+                    avertissements.push({ texte: `يوم ${date}: الحد الأقصى (${max} في اليوم) لا يكفي — يلزم ${besoin} حراسة والمتاح ${capacite} فقط.`, onglet: 'parametres' });
+                }
+            });
+        }
+
+        const etab = this.lireEtablissement();
+        if (!etab.ecoleName || !etab.academicYear) {
+            avertissements.push({ texte: 'معلومات المؤسسة غير مكتملة: ستظهر ناقصة في الاستدعاءات والوثائق.', onglet: 'etablissement' });
+        }
+        const sansMatiere = this.professeurs.filter(p => !String(p.matiere || '').trim()).length;
+        if (sansMatiere && pasPropreMatiere) {
+            avertissements.push({ texte: `${sansMatiere} أستاذ بدون مادة: لا يمكن تطبيق قيد «لا يراقب مادته» عليهم.`, onglet: 'professeurs' });
+        }
+        return { erreurs, avertissements };
+    }
+
+    // Affiche le résultat de la vérification. Résout true si l'utilisateur choisit de générer quand même.
+    async afficherVerification({ erreurs, avertissements }) {
+        const e = t => this.echapper(t);
+        const liste = (items, classe) => `<ul class="verif-liste ${classe}">${items.map(x =>
+            `<li><span>${e(x.texte)}</span><button type="button" class="verif-aller" data-onglet="${x.onglet}">تصحيح</button></li>`).join('')}</ul>`;
+        const html = `<div class="verif">
+            ${erreurs.length ? `<div class="verif-titre erreur">يجب تصحيح ${erreurs.length === 1 ? 'هذا الخطأ' : `هذه الأخطاء (${erreurs.length})`} قبل التوليد</div>${liste(erreurs, 'erreur')}` : ''}
+            ${avertissements.length ? `<div class="verif-titre avert">تنبيهات (${avertissements.length})</div>${liste(avertissements, 'avert')}` : ''}
+        </div>`;
+        const bloque = erreurs.length > 0;
+        const res = await Swal.fire({
+            title: 'التحقق قبل التوليد',
+            html,
+            icon: bloque ? 'error' : 'warning',
+            width: 680,
+            showCancelButton: !bloque,
+            confirmButtonText: bloque ? 'حسنا' : 'متابعة التوليد',
+            cancelButtonText: 'الرجوع للتصحيح',
+            didOpen: (popup) => {
+                popup.querySelectorAll('.verif-aller').forEach(btn => btn.addEventListener('click', () => {
+                    Swal.close();
+                    this.switchTab(btn.dataset.onglet);
+                }));
+            }
+        });
+        return !bloque && res.isConfirmed;
     }
 
     calculerAffectations(nbrProfsSalle, matieres) {
@@ -2129,7 +3189,14 @@ ${jours.map(page).join('\n')}
         const historiqueProfs = {};
         // Nombre de surveillances déjà données à chaque prof (pour l'équilibre)
         const charge = {};
-        const equilibre = !!document.getElementById('constraint4')?.checked;
+        // Équilibre annuel : on part des surveillances déjà faites dans les autres sessions de la même année
+        const annuel = !!document.getElementById('constraint6')?.checked && !!this.sessions;
+        if (annuel) {
+            this.sessionsAnnee().filter(x => x.id !== this.sessions.active).forEach(x => {
+                Object.entries(this.statsSession(x.data || {}).st).forEach(([nom, v]) => { charge[nom] = (charge[nom] || 0) + v.surv; });
+            });
+        }
+        const equilibre = !!document.getElementById('constraint4')?.checked || annuel;
         // Stocker les infos des matières pour le rapport post-calcul
         this._matieresInfo = {};
         matieres.forEach(m => {
@@ -2157,7 +3224,7 @@ ${jours.map(page).join('\n')}
                     profsDisponibles.sort((a, b) => (charge[a.nom] || 0) - (charge[b.nom] || 0));
                 }
 
-                for (let i = 0; i < nbrProfsSalle; i++) {
+                for (let i = 0; i < this.besoinSalle(salle); i++) {
                     let profTrouve = null;
 
                     for (const prof of profsDisponibles) {
@@ -2248,8 +3315,14 @@ ${jours.map(page).join('\n')}
                 const hist = historiqueProfs[prof.nom];
                 const raisons = [];
 
-                if (this.estIndisponible(prof, date, periode)) {
+                if (prof.exempte) {
+                    raisons.push('معفى من الحراسة');
+                } else if (this.estIndisponible(prof, date, periode)) {
                     raisons.push('غير متوفر في هذا اليوم/الفترة');
+                }
+                if (!prof.exempte) {
+                    raisons.push(...this.raisonsRegles(prof, matiere.nom, affectations, this.reserves)
+                        .filter(r => !raisons.includes(r)));
                 }
                 if (pasPropreMatiere && profMatiere === matiere.nom) {
                     raisons.push('يدرّس هذه المادة (قيد 1)');
@@ -2295,11 +3368,146 @@ ${jours.map(page).join('\n')}
         if (pasPropreMatiere && profMatiere === matiere) return false;
         if (pasMemeSalle && historique[profId] && historique[profId].salles.has(salle)) return false;
         if (pasMemeGroupe && historique[profId] && historique[profId].creneaux.has(demiJournee)) return false;
-        
+        if (this.raisonsRegles(prof, matiere, affectationsExistantes, []).length) return false;
+
         return true;
     }
 
+    // ========== SALLES ==========
+
+    profsParDefaut() {
+        return Math.max(1, parseInt(document.getElementById('profsPerRoom')?.value, 10) || 2);
+    }
+
+    // Nombre de surveillants voulus dans une salle (personnalisé ou nombre général)
+    besoinSalle(nom) {
+        const x = this.sallesConfig.find(c => c.nom === nom);
+        const n = x ? parseInt(x.profs, 10) : NaN;
+        return n > 0 ? n : this.profsParDefaut();
+    }
+
+    // Aligne la liste des salles sur « عدد القاعات » en gardant les noms déjà saisis
+    ajusterSalles() {
+        const n = Math.max(0, parseInt(document.getElementById('roomCount')?.value, 10) || 0);
+        const pris = new Set(this.sallesConfig.map(x => x.nom));
+        let k = 1;
+        while (this.sallesConfig.length < n) {
+            while (pris.has(`القاعة ${k}`)) k++;
+            pris.add(`القاعة ${k}`);
+            this.sallesConfig.push({ nom: `القاعة ${k}`, profs: '' });
+        }
+        if (this.sallesConfig.length > n) this.sallesConfig = this.sallesConfig.slice(0, n);
+        this.majResumeSalles();
+    }
+
+    majResumeSalles() {
+        const el = document.getElementById('sallesResume');
+        if (!el) return;
+        const n = this.sallesConfig.length;
+        const total = this.sallesConfig.reduce((t, x) => t + this.besoinSalle(x.nom), 0);
+        const perso = this.sallesConfig.some((x, i) => x.nom !== `القاعة ${i + 1}`) || this.sallesConfig.some(x => parseInt(x.profs, 10) > 0);
+        el.innerHTML = n ? `<b>${n}</b> قاعة • <b>${total}</b> حارس في كل حصة${perso ? ' • أسماء وأعداد مخصصة' : ''}` : 'لا توجد قاعات';
+    }
+
+    ouvrirSalles() {
+        this.ajusterSalles();
+        const e = t => this.echapper(t);
+        document.getElementById('sallesTableBody').innerHTML = this.sallesConfig.map(x => this.ligneSalle(x.nom, x.profs)).join('');
+        this.majLignesSalles();
+        this.showModal('sallesModal');
+    }
+
+    ligneSalle(nom, profs) {
+        const e = t => this.echapper(t);
+        return `<tr>
+            <td class="c num-salle"></td>
+            <td><input type="text" class="form-control salle-nom" value="${e(nom)}"></td>
+            <td><input type="number" class="form-control salle-profs" min="1" value="${e(profs || '')}" placeholder="${this.profsParDefaut()}"></td>
+            <td class="c"><button type="button" class="btn-icon del-salle" title="حذف القاعة">×</button></td>
+        </tr>`;
+    }
+
+    ajouterLigneSalle() {
+        const tbody = document.getElementById('sallesTableBody');
+        const noms = new Set([...tbody.querySelectorAll('.salle-nom')].map(i => i.value.trim()));
+        let k = tbody.children.length + 1;
+        while (noms.has(`القاعة ${k}`)) k++;
+        tbody.insertAdjacentHTML('beforeend', this.ligneSalle(`القاعة ${k}`, ''));
+        this.majLignesSalles();
+        tbody.lastElementChild.querySelector('.salle-nom').select();
+    }
+
+    majLignesSalles() {
+        const lignes = [...document.querySelectorAll('#sallesTableBody tr')];
+        let total = 0;
+        const noms = lignes.map(tr => tr.querySelector('.salle-nom').value.trim());
+        lignes.forEach((tr, i) => {
+            tr.querySelector('.num-salle').textContent = i + 1;
+            total += parseInt(tr.querySelector('.salle-profs').value, 10) || this.profsParDefaut();
+            tr.querySelector('.salle-nom').classList.toggle('invalide', !noms[i] || noms.indexOf(noms[i]) !== i);
+        });
+        document.getElementById('sallesTotal').textContent = `${lignes.length} قاعة • ${total} حارس في كل حصة`;
+    }
+
+    sauverSalles() {
+        const lignes = [...document.querySelectorAll('#sallesTableBody tr')].map(tr => ({
+            nom: tr.querySelector('.salle-nom').value.trim(),
+            profs: tr.querySelector('.salle-profs').value.trim()
+        }));
+        const noms = lignes.map(l => l.nom);
+        if (noms.some(n => !n)) { Swal.fire('تنبيه', 'يرجى تسمية جميع القاعات', 'warning'); return; }
+        const double = noms.find((n, i) => noms.indexOf(n) !== i);
+        if (double) { Swal.fire('تنبيه', `اسم القاعة «${double}» مكرر`, 'warning'); return; }
+        this.memoriser('تعديل القاعات');
+        this.sallesConfig = lignes;
+        document.getElementById('roomCount').value = lignes.length;
+        this.majResumeSalles();
+        this.saveToLocalStorage();
+        this.closeModal('sallesModal');
+        this.toast(`تم حفظ ${lignes.length} قاعة` + (this.affectations.length ? ' — أعد توليد التوزيع لتطبيقها' : ''), { annulable: true });
+    }
+
     // ========== SÉANCES, CONTRAINTES ET CHARGE ==========
+
+    // "08:30" -> 510 (minutes) ; null si l'heure est absente ou invalide
+    minutes(heure) {
+        const m = String(heure || '').match(/^(\d{1,2}):(\d{2})/);
+        return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : null;
+    }
+
+    // Deux séances le même jour avec moins de 30 minutes entre elles (ou qui se chevauchent)
+    seancesCollees(nom1, nom2) {
+        const a = this.infoSeance(nom1), b = this.infoSeance(nom2);
+        if (!a.date || this.normaliserDate(a.date) !== this.normaliserDate(b.date)) return false;
+        const d1 = this.minutes(a.debut), f1 = this.minutes(a.fin), d2 = this.minutes(b.debut), f2 = this.minutes(b.fin);
+        if ([d1, f1, d2, f2].includes(null)) return false;
+        const pause = Math.max(d2 - f1, d1 - f2);
+        return pause < 30;
+    }
+
+    // Règles propres au professeur (exemption, maximum par jour, séances collées).
+    // Les surveillances ET les réserves comptent. Liste vide = rien ne s'y oppose.
+    raisonsRegles(prof, nomMatiere, affectations, reserves, compte = () => true) {
+        const raisons = [];
+        if (prof.exempte) {
+            raisons.push('معفى من الحراسة' + (prof.motifExemption ? ` (${prof.motifExemption})` : ''));
+            return raisons;
+        }
+        const seance = this.infoSeance(nomMatiere);
+        const jour = this.normaliserDate(seance.date);
+        const autres = new Set([...affectations, ...reserves]
+            .filter(a => compte(a) && a.professeur === prof.nom && a.matiere !== nomMatiere)
+            .map(a => a.matiere));
+        const memeJour = [...autres].filter(m => this.normaliserDate(this.infoSeance(m).date) === jour);
+        const max = parseInt(document.getElementById('maxPerDay')?.value, 10) || 0;
+        if (max > 0 && memeJour.length >= max) {
+            raisons.push(`بلغ الحد الأقصى (${max}) في هذا اليوم`);
+        }
+        if (document.getElementById('constraint5')?.checked && memeJour.some(m => this.seancesCollees(m, nomMatiere))) {
+            raisons.push('حصة متتالية بدون استراحة');
+        }
+        return raisons;
+    }
 
     // Infos d'une séance (= une matière) : date, période, horaire
     infoSeance(nomMatiere) {
@@ -2356,6 +3564,7 @@ ${jours.map(page).join('\n')}
             affectations.some(a => compte(a) && a.professeur === nomProf && a.salle === salle && a.matiere !== nomMatiere)) {
             raisons.push('سبق أن حرس في نفس القاعة');
         }
+        raisons.push(...this.raisonsRegles(prof, nomMatiere, affectations, reserves, compte));
         return raisons;
     }
 
@@ -2373,6 +3582,7 @@ ${jours.map(page).join('\n')}
         this.afficherStatsAffectations();
         this.afficherProfsNonAffectes();
         this.afficherEquite();
+        this.afficherBilan();
     }
 
     afficherResultats() {
@@ -2380,7 +3590,14 @@ ${jours.map(page).join('\n')}
         tbody.innerHTML = '';
         const hint = document.getElementById('editHint');
         if (hint) hint.style.display = this.affectations.length ? '' : 'none';
+        const parProf = this.vueResultats === 'prof' && this.affectations.length > 0;
+        document.getElementById('vueBar').style.display = this.affectations.length ? '' : 'none';
+        document.querySelectorAll('#vueBar .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.vue === this.vueResultats));
+        document.getElementById('vueProfsSearch').style.display = parProf ? '' : 'none';
+        document.getElementById('vueMatieres').style.display = parProf ? 'none' : '';
+        document.getElementById('vueProfs').style.display = parProf ? '' : 'none';
         if (this.affectations.length === 0) return;
+        if (parProf) { this.afficherVueProfs(); return; }
 
         const e = t => this.echapper(t);
         // Grouper par matière puis par salle, en gardant l'index de chaque affectation
@@ -2391,8 +3608,8 @@ ${jours.map(page).join('\n')}
             if (!salles.has(a.salle)) salles.set(a.salle, { date_heure: a.date_heure, entrees: [] });
             salles.get(a.salle).entrees.push(index);
         });
-        let nbrProfsSalle = parseInt(document.getElementById('profsPerRoom').value, 10) || 2;
-        parMatiere.forEach(salles => salles.forEach(s => { nbrProfsSalle = Math.max(nbrProfsSalle, s.entrees.length); }));
+        let nbrProfsSalle = 1;
+        parMatiere.forEach(salles => salles.forEach((s, nom) => { nbrProfsSalle = Math.max(nbrProfsSalle, s.entrees.length, this.besoinSalle(nom)); }));
 
         const thead = document.querySelector('#assignmentsTable thead tr');
         let entete = '<th>الحالة</th>';
@@ -2409,10 +3626,12 @@ ${jours.map(page).join('\n')}
         parMatiere.forEach((salles, matiere) => {
             salles.forEach((info, salle) => {
                 const tr = document.createElement('tr');
-                const complet = info.entrees.length >= nbrProfsSalle;
+                const besoin = this.besoinSalle(salle);
+                const complet = info.entrees.length >= besoin;
                 let html = `<td>${complet ? '<span class="status-badge status-available">مكتمل</span>' : '<span class="status-badge status-unavailable">ناقص</span>'}</td>`;
                 for (let i = nbrProfsSalle - 1; i >= 0; i--) {
-                    html += info.entrees[i] !== undefined ? cellule(info.entrees[i]) : celluleVide(matiere, salle);
+                    html += info.entrees[i] !== undefined ? cellule(info.entrees[i])
+                        : (i < besoin ? celluleVide(matiere, salle) : '<td class="cell-na"></td>');
                 }
                 html += `<td>${e(salle)}</td><td>${e(info.date_heure)}</td><td>${e(matiere)}</td>`;
                 tr.innerHTML = html;
@@ -2425,13 +3644,376 @@ ${jours.map(page).join('\n')}
             tr.className = 'reserve-row';
             const noms = reserves.map(x =>
                 `<span class="chip cell-prof" data-type="reserve" data-index="${x.i}">${e(x.r.professeur)}</span>`).join('');
-            tr.innerHTML = `<td colspan="${nbrProfsSalle + 3}">
+            tr.innerHTML = `<td colspan="${nbrProfsSalle + 4}">
                     <span class="reserve-label">الاحتياط — ${e(matiere)}:</span>
                     ${noms || '<span class="muted">لا يوجد</span>'}
                     <span class="chip chip-add cell-prof" data-type="reserve-vide" data-matiere="${e(matiere)}">+ إضافة</span>
                 </td>`;
             tbody.appendChild(tr);
         });
+    }
+
+    // Vue « حسب الأستاذ » : les séances de chaque prof, cliquables pour les modifier
+    afficherVueProfs() {
+        const zone = document.getElementById('vueProfs');
+        const e = t => this.echapper(t);
+        const recherche = (document.getElementById('vueProfsSearch').value || '').trim();
+        const minutes = this.minutesParProf();
+        const lignes = this.professeurs
+            .filter(p => !recherche || `${p.nom} ${p.matiere}`.includes(recherche))
+            .map(p => {
+                const seances = [
+                    ...this.affectations.map((a, i) => ({ a, i, type: 'surv' })),
+                    ...(this.reserves || []).map((a, i) => ({ a, i, type: 'reserve' }))
+                ].filter(x => x.a.professeur === p.nom)
+                 .map(x => ({ ...x, info: this.infoSeance(x.a.matiere) }))
+                 .sort((x, y) => this.cleTri(x.info) - this.cleTri(y.info));
+                return { p, seances };
+            })
+            .sort((x, y) => (x.p.exempte - y.p.exempte) || y.seances.length - x.seances.length || x.p.nom.localeCompare(y.p.nom, 'ar'));
+
+        zone.innerHTML = `<table class="data-table vue-profs-table">
+            <thead><tr><th style="width:20%">الأستاذ</th><th style="width:12%">المادة</th><th class="c" style="width:8%">الحصص</th><th class="c" style="width:8%">الساعات</th><th>الحصص (انقر للتعويض أو الإزالة)</th></tr></thead>
+            <tbody>${lignes.map(({ p, seances }) => `<tr class="${p.exempte ? 'row-exempt' : ''}">
+                <td><b>${e(p.nom)}</b></td>
+                <td>${e(p.matiere || '')}</td>
+                <td class="c">${seances.filter(x => x.type === 'surv').length}${seances.some(x => x.type === 'reserve') ? ` <span class="muted">+${seances.filter(x => x.type === 'reserve').length} احت.</span>` : ''}</td>
+                <td class="c">${this.formatHeures(minutes[p.nom]?.surv || 0)}</td>
+                <td class="seances-cell">${p.exempte ? `<span class="muted">معفى من الحراسة${p.motifExemption ? ' — ' + e(p.motifExemption) : ''}</span>` :
+                    seances.map(x => `<span class="seance-chip cell-prof${x.type === 'reserve' ? ' reserve' : ''}" data-type="${x.type}" data-index="${x.i}" title="${e(x.info.jour || '')} ${e(x.info.date)} ${e(x.info.debut)}-${e(x.info.fin)}">
+                        <b>${e(x.a.matiere)}</b><span>${e(x.info.date)}</span><span class="ltr">${e(x.info.debut)}</span><span>${x.type === 'reserve' ? 'احتياطي' : e(x.a.salle)}</span></span>`).join('') +
+                    `<button type="button" class="seance-add add-seance" data-prof="${e(p.nom)}">+ حصة</button>`}</td>
+            </tr>`).join('')}</tbody></table>`;
+        if (!lignes.length) zone.innerHTML = '<p class="empty-row">لا توجد نتائج مطابقة للبحث.</p>';
+    }
+
+    cleTri(info) {
+        const d = this.dateDepuisTexte(info.date);
+        return (d ? d.getTime() : 0) + (this.minutes(info.debut) || 0) * 60000;
+    }
+
+    // Ajouter une séance à un prof : place libre dans une salle ou en réserve, sans enfreindre les règles
+    async ajouterSeanceProf(nom) {
+        const e = t => this.echapper(t);
+        const options = {};
+        const seances = [...new Set(this.affectations.map(a => a.matiere))]
+            .map(m => this.infoSeance(m)).sort((a, b) => this.cleTri(a) - this.cleTri(b));
+        seances.forEach(s => {
+            const groupe = {};
+            const salles = [...new Set([...this.sallesConfig.map(x => x.nom), ...this.salles, ...this.affectations.map(a => a.salle)])];
+            salles.forEach(salle => {
+                const n = this.affectations.filter(a => a.matiere === s.matiere && a.salle === salle).length;
+                if (n < this.besoinSalle(salle) && this.raisonsIndisponibilite(nom, s.matiere, salle).length === 0) {
+                    groupe[`surv|${s.matiere}|${salle}`] = `${salle} (${n}/${this.besoinSalle(salle)})`;
+                }
+            });
+            if (this.raisonsIndisponibilite(nom, s.matiere, null).length === 0) groupe[`res|${s.matiere}|`] = 'احتياطي';
+            if (Object.keys(groupe).length) options[`${s.matiere} — ${s.date} ${s.debut}`] = groupe;
+        });
+        if (!Object.keys(options).length) {
+            Swal.fire('تنبيه', `لا توجد حصة يمكن إضافة ${nom} إليها دون مخالفة القيود (عدم التوفر، الحد اليومي، الحصص المتتالية...).`, 'info');
+            return;
+        }
+        const res = await Swal.fire({
+            title: `إضافة حصة لـ ${e(nom)}`,
+            input: 'select', inputOptions: options, inputPlaceholder: 'اختر الحصة والقاعة',
+            showCancelButton: true, confirmButtonText: 'إضافة', cancelButtonText: 'إلغاء',
+            inputValidator: v => !v && 'يرجى الاختيار'
+        });
+        if (!res.isConfirmed) return;
+        const [type, matiere, salle] = res.value.split('|');
+        const s = this.infoSeance(matiere);
+        this.memoriser(`إضافة حصة لـ ${nom}`);
+        if (type === 'surv') this.affectations.push({ matiere, date_heure: s.date_heure, salle, professeur: nom, periode: s.periode });
+        else this.reserves.push({ matiere, date_heure: s.date_heure, periode: s.periode, professeur: nom });
+        this.rafraichirResultats();
+        this.saveToLocalStorage();
+        this.toast(`تمت إضافة <b>${e(nom)}</b> إلى ${e(matiere)} (${type === 'surv' ? e(salle) : 'احتياطي'})`, { annulable: true });
+    }
+
+    // ========== BILAN FINAL : HEURES DE SURVEILLANCE ==========
+
+    dureeSeance(nomMatiere) {
+        const s = this.infoSeance(nomMatiere);
+        const d = this.minutes(s.debut), f = this.minutes(s.fin);
+        return d !== null && f !== null && f > d ? f - d : 0;
+    }
+
+    // { nom: { surv: minutes, res: minutes } }
+    minutesParProf() {
+        const m = {};
+        this.professeurs.forEach(p => { m[p.nom] = { surv: 0, res: 0 }; });
+        const duree = {};
+        const d = nom => (duree[nom] ??= this.dureeSeance(nom));
+        this.affectations.forEach(a => { if (m[a.professeur]) m[a.professeur].surv += d(a.matiere); });
+        (this.reserves || []).forEach(r => { if (m[r.professeur]) m[r.professeur].res += d(r.matiere); });
+        return m;
+    }
+
+    formatHeures(minutes) {
+        if (!minutes) return '0';
+        const h = Math.floor(minutes / 60), mn = minutes % 60;
+        return mn ? `${h}س ${String(mn).padStart(2, '0')}د` : `${h}س`;
+    }
+
+    donneesBilan() {
+        const charge = this.chargeProfs();
+        const minutes = this.minutesParProf();
+        const lignes = this.professeurs.filter(p => !p.exempte).map(p => ({
+            nom: p.nom, matiere: p.matiere || '', numero: p.numero || '',
+            surv: charge[p.nom].surv, res: charge[p.nom].res,
+            minSurv: minutes[p.nom].surv, minRes: minutes[p.nom].res
+        })).sort((a, b) => b.minSurv - a.minSurv || b.surv - a.surv || a.nom.localeCompare(b.nom, 'ar'));
+        const v = lignes.map(l => l.minSurv);
+        const total = v.reduce((t, x) => t + x, 0);
+        return {
+            lignes,
+            exemptes: this.professeurs.filter(p => p.exempte),
+            total, moyenne: v.length ? total / v.length : 0,
+            max: v.length ? Math.max(...v) : 0, min: v.length ? Math.min(...v) : 0,
+            totalRes: lignes.reduce((t, l) => t + l.minRes, 0),
+            seances: new Set(this.affectations.map(a => a.matiere)).size
+        };
+    }
+
+    afficherBilan() {
+        const section = document.getElementById('bilanSection');
+        if (!section) return;
+        const annuel = this.sessions ? this.donneesBilanAnnuel() : null;
+        const aSession = this.affectations.length > 0;
+        const aAnnee = !!(annuel && annuel.sessions.length);
+        if (!aSession && !aAnnee) { section.style.display = 'none'; return; }
+        if (!aSession) this.porteeBilan = 'annee';
+        const parAnnee = this.porteeBilan === 'annee' && aAnnee;
+        document.querySelectorAll('#bilanPortee .seg-btn').forEach(btn => {
+            btn.classList.toggle('active', (btn.dataset.portee === 'annee') === parAnnee);
+            btn.disabled = btn.dataset.portee === 'session' && !aSession;
+        });
+        const b = parAnnee ? annuel : this.donneesBilan();
+        if (!b.lignes.length) { section.style.display = 'none'; return; }
+        section.style.display = '';
+        const e = t => this.echapper(t);
+        const note = document.getElementById('bilanNote');
+        note.hidden = !parAnnee;
+        if (parAnnee) {
+            note.innerHTML = `مجموع ${b.sessions.length} دورة في السنة الدراسية <b>${e(b.annee || '—')}</b>: ${b.sessions.map(x => e(x.nom)).join('، ')}` +
+                (b.sessions.length < 2 ? '<br><span class="muted">أنشئ دورات أخرى لنفس السنة (زر «الدورة» في الأعلى) لتظهر هنا مجموع السنة.</span>' : '');
+        }
+        document.getElementById('bilanChartTitre').textContent = parAnnee ? 'مجموع ساعات الحراسة لكل أستاذ خلال السنة' : 'ساعات الحراسة لكل أستاذ';
+        const kpi = (titre, valeur, note = '') => `<div class="kpi"><span>${titre}</span><b>${valeur}</b>${note ? `<small>${note}</small>` : ''}</div>`;
+        document.getElementById('bilanKpis').innerHTML =
+            (parAnnee ? kpi('عدد الدورات', b.sessions.length, e(b.annee || '')) : '') +
+            kpi('مجموع ساعات الحراسة', this.formatHeures(b.total), `${b.seances} حصة`) +
+            kpi('المعدل لكل أستاذ', this.formatHeures(Math.round(b.moyenne)), `${b.lignes.length} أستاذ`) +
+            kpi('الأكثر', this.formatHeures(b.max)) +
+            kpi('الأقل', this.formatHeures(b.min)) +
+            kpi('ساعات الاحتياط', this.formatHeures(b.totalRes));
+        this._bilan = b;
+        document.getElementById('bilanChart').innerHTML = this.svgBilan(b, { interactif: true });
+    }
+
+    // Graphe en barres horizontales : heures par prof (une seule série, triée), ligne de la moyenne.
+    svgBilan(b, { interactif = false, largeur = 900 } = {}) {
+        const e = t => this.echapper(t);
+        const n = b.lignes.length;
+        const pas = n > 45 ? 14 : (n > 30 ? 17 : 21);       // hauteur d'une ligne
+        const barre = Math.max(6, pas - 6);
+        const gauche = 54, droite = 190, haut = 26, bas = 8; // droite = noms (RTL)
+        const lg = largeur - gauche - droite;
+        const h = haut + n * pas + bas;
+        const maxH = Math.max(1, Math.ceil(b.max / 60));
+        const pasGrad = maxH <= 6 ? 1 : (maxH <= 14 ? 2 : (maxH <= 30 ? 5 : 10));
+        const finEchelle = Math.ceil(maxH / pasGrad) * pasGrad * 60;
+        // RTL : les barres partent de la droite (près des noms) vers la gauche
+        const x = m => gauche + lg - (m / finEchelle) * lg;
+        let grille = '';
+        for (let v = 0; v <= finEchelle; v += pasGrad * 60) {
+            grille += `<line x1="${x(v)}" x2="${x(v)}" y1="${haut - 4}" y2="${h - bas}" class="g-grid"/>` +
+                `<text x="${x(v)}" y="${haut - 10}" class="g-axe" text-anchor="middle">${v / 60}س</text>`;
+        }
+        const barres = b.lignes.map((l, i) => {
+            const y = haut + i * pas + (pas - barre) / 2;
+            const w = Math.max(l.minSurv ? 3 : 0, x(0) - x(l.minSurv));
+            const r = Math.min(4, barre / 2);
+            // coin arrondi seulement à l'extrémité de la donnée (à gauche), base droite collée à l'axe
+            const chemin = w > 0 ? `M${x(0)},${y} H${x(0) - w + r} Q${x(0) - w},${y} ${x(0) - w},${y + r} V${y + barre - r} Q${x(0) - w},${y + barre} ${x(0) - w + r},${y + barre} H${x(0)} Z` : '';
+            return `<g class="g-ligne" data-i="${i}">
+                <rect x="0" y="${haut + i * pas}" width="${largeur}" height="${pas}" class="g-hit"/>
+                <text x="${largeur - 6}" y="${y + barre / 2}" class="g-nom" text-anchor="end" dominant-baseline="central">${e(l.nom)}</text>
+                ${chemin ? `<path d="${chemin}" class="g-barre"/>` : ''}
+            </g>`;
+        }).join('');
+        const xm = x(b.moyenne);
+        const moyenne = `<line x1="${xm}" x2="${xm}" y1="${haut - 4}" y2="${h - bas}" class="g-moy"/>
+            <text x="${xm - 4}" y="${h - bas - 4}" class="g-moy-txt" text-anchor="end">المعدل ${this.formatHeures(Math.round(b.moyenne))}</text>`;
+        return `<svg viewBox="0 0 ${largeur} ${h}" width="100%" direction="ltr" style="direction:ltr" xmlns="http://www.w3.org/2000/svg" class="graphe-bilan${interactif ? ' interactif' : ''}" role="img" aria-label="ساعات الحراسة لكل أستاذ">
+            <style>
+                .g-grid { stroke: #e4e7ec; stroke-width: 1; }
+                .g-axe { font-size: 11px; fill: #667085; font-family: inherit; }
+                .g-nom { font-size: ${pas < 17 ? 10 : 12}px; fill: #344054; font-family: inherit; direction: ltr; unicode-bidi: plaintext; }
+                .g-barre { fill: #14325c; }
+                .g-hit { fill: transparent; }
+                .g-moy { stroke: #c9a227; stroke-width: 2; stroke-dasharray: 5 4; }
+                .g-moy-txt { font-size: 11px; fill: #8a6d12; font-weight: 700; font-family: inherit; }
+                .interactif .g-ligne { cursor: default; }
+                .interactif .g-ligne.actif .g-hit { fill: #f2f5fa; }
+                .interactif .g-ligne.actif .g-barre { fill: #1f5fbf; }
+                .interactif.survol .g-ligne:not(.actif) .g-barre { opacity: .55; }
+            </style>
+            ${grille}${barres}${moyenne}
+        </svg>`;
+    }
+
+    survolBilan(evt) {
+        const svg = document.querySelector('#bilanChart svg');
+        const tip = document.getElementById('bilanTooltip');
+        if (!svg || !this._bilan) return;
+        svg.querySelectorAll('.g-ligne.actif').forEach(g => g.classList.remove('actif'));
+        const g = evt && evt.target.closest('.g-ligne');
+        svg.classList.toggle('survol', !!g);
+        if (!g) { tip.hidden = true; return; }
+        g.classList.add('actif');
+        const l = this._bilan.lignes[parseInt(g.dataset.i, 10)];
+        const ecart = l.minSurv - this._bilan.moyenne;
+        tip.innerHTML = `<b>${this.echapper(l.nom)}</b><span>${this.echapper(l.matiere)}</span>
+            <div><span>ساعات الحراسة</span><b>${this.formatHeures(l.minSurv)}</b></div>
+            <div><span>عدد الحصص</span><b>${l.surv}</b></div>
+            ${l.res ? `<div><span>الاحتياط</span><b>${l.res} (${this.formatHeures(l.minRes)})</b></div>` : ''}
+            <div><span>مقارنة بالمعدل</span><b>${ecart >= 0 ? '+' : '−'}${this.formatHeures(Math.round(Math.abs(ecart)))}</b></div>
+            ${l.parSession ? `<hr>${this._bilan.sessions.map((x, i) => `<div><span>${this.echapper(x.nom)}</span><b>${this.formatHeures(l.parSession[i].min)}</b></div>`).join('')}` : ''}`;
+        const zone = document.querySelector('.bilan-chart-wrap').getBoundingClientRect();
+        tip.hidden = false;
+        let left = evt.clientX - zone.left + 14;
+        if (left + tip.offsetWidth > zone.width) left = evt.clientX - zone.left - tip.offsetWidth - 14;
+        tip.style.left = left + 'px';
+        tip.style.top = (evt.clientY - zone.top + 12) + 'px';
+    }
+
+    async genererBilanPdf() {
+        const annuel = this.porteeBilan === 'annee' || !this.affectations.length;
+        const b = annuel ? this.donneesBilanAnnuel() : this.donneesBilan();
+        if (!b.lignes.length) return;
+        this.sauverEtablissement();
+        const nom = annuel ? `الحصيلة_السنوية_${b.annee || ''}.pdf`.replace(/[\\/:*?"<>|]+/g, '-') : 'حصيلة_الحراسة.pdf';
+        const ok = await this.imprimerDocument(this.documentBilan(b), nom, document.getElementById('bilanPdfBtn'));
+        if (ok) this.toast(annuel ? 'تم حفظ الحصيلة السنوية PDF' : 'تم حفظ حصيلة الحراسة PDF');
+    }
+
+    // Tableau annuel : une colonne d'heures par session (jusqu'à 5), puis les totaux
+    tableBilanAnnuel(b, lignes) {
+        const e = t => this.echapper(t);
+        const detail = b.sessions.length <= 5;
+        const h = m => m ? this.formatHeures(m) : '—';
+        return `<table class="annuel">
+        <thead><tr><th class="c" style="width:6%">ر.ت</th><th>الاسم الكامل</th><th>المادة</th>
+            ${detail ? b.sessions.map(x => `<th class="c session-col">${e(x.nom)}</th>`).join('') : ''}
+            <th class="c">مجموع الساعات</th><th class="c">الحصص</th><th class="c">ساعات الاحتياط</th></tr></thead>
+        <tbody>${lignes.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${e(l.nom)}</td><td>${e(l.matiere)}</td>
+            ${detail ? l.parSession.map(v => `<td class="c">${h(v.min)}</td>`).join('') : ''}
+            <td class="c"><b>${h(l.minSurv)}</b></td><td class="c">${l.surv}</td><td class="c">${h(l.minRes)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="3">المجموع (${lignes.length} أستاذ)</td>
+            ${detail ? b.sessions.map((x, k) => `<td class="c">${h(lignes.reduce((t, l) => t + l.parSession[k].min, 0))}</td>`).join('') : ''}
+            <td class="c">${h(b.total)}</td><td class="c">${lignes.reduce((t, l) => t + l.surv, 0)}</td><td class="c">${h(b.totalRes)}</td></tr></tfoot>
+    </table>`;
+    }
+
+    documentBilan(b) {
+        const e = t => this.echapper(t);
+        const etab = this.lireEtablissement();
+        const base = location.href.replace(/[^/]*$/, '');
+        const lignes = b.lignes.slice().sort((x, y) => x.nom.localeCompare(y.nom, 'ar'));
+        return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<base href="${e(base)}">
+<title>حصيلة الحراسة</title>
+<link rel="stylesheet" href="vendor/cairo/cairo.css">
+<style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; color: #1d2939; font-size: 10pt; line-height: 1.5;
+           -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .page { width: 210mm; padding: 11mm 14mm 10mm; position: relative; page-break-after: always; break-after: page;
+            box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    .page:last-child { page-break-after: auto; break-after: auto; }
+    .page::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 3.5mm; background: #14325c; border-bottom: 1mm solid #c9a227; }
+    .entete { display: flex; justify-content: space-between; align-items: center; margin-top: 1mm; padding-bottom: 2.5mm; border-bottom: 1.5px solid #14325c; }
+    .inst { font-size: 8.5pt; line-height: 1.45; color: #344054; }
+    .inst .royaume { font-weight: 700; font-size: 9.5pt; color: #14325c; }
+    .inst .ecole { font-weight: 700; color: #14325c; }
+    .entete .logo img { max-height: 16mm; max-width: 32mm; object-fit: contain; }
+    .meta { font-size: 9pt; text-align: left; }
+    .meta span { color: #667085; }
+    h1 { text-align: center; font-size: 17pt; color: #14325c; margin: 4mm 0 1mm; }
+    .sous-titre { text-align: center; color: #667085; font-size: 10pt; margin-bottom: 4mm; }
+    .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2.5mm; margin-bottom: 4mm; }
+    .kpi { border: 1px solid #d0d5dd; border-radius: 6px; padding: 2mm; text-align: center; }
+    .kpi span { display: block; font-size: 8.5pt; color: #667085; }
+    .kpi b { font-size: 13pt; color: #14325c; }
+    .graphe { border: 1px solid #e4e7ec; border-radius: 6px; padding: 2mm 2mm 1mm; break-inside: avoid; }
+    .graphe-titre { font-weight: 700; color: #14325c; font-size: 10pt; margin-bottom: 1mm; }
+    .graphe-titre span { font-weight: 400; color: #667085; font-size: 8.5pt; margin-inline-start: 3mm; }
+    h2 { font-size: 12pt; color: #14325c; margin: 0 0 2mm; }
+    table { width: 100%; border-collapse: collapse; }
+    thead { display: table-header-group; }
+    th { background: #14325c; color: #fff; font-weight: 600; padding: 1.4mm 2mm; border: 1px solid #14325c; font-size: 9pt; text-align: right; white-space: nowrap; }
+    td { border: 1px solid #d5dbe4; padding: 0.5mm 2mm; font-size: 8.7pt; line-height: 1.3; }
+    tr { break-inside: avoid; }
+    tbody tr:nth-child(even) td { background: #f7f9fc; }
+    .c { text-align: center; }
+    tfoot { display: table-row-group; }
+    table.annuel th.session-col { white-space: normal; font-size: 8pt; line-height: 1.25; }
+    table.annuel td { white-space: nowrap; font-size: 8.3pt; }
+    tfoot td { font-weight: 700; background: #eef3fb; color: #14325c; }
+    .exemptes { margin-top: 3mm; font-size: 9pt; color: #475467; }
+    .pied { display: flex; justify-content: space-between; align-items: flex-start; margin-top: 4mm; break-inside: avoid; }
+    .fait { font-size: 10pt; }
+    .signature { text-align: center; min-width: 62mm; }
+    .signature .qualite { font-weight: 700; color: #14325c; }
+    .signature .zone { margin-top: 1mm; height: 19mm; border: 1px solid #d0d5dd; border-radius: 6px; color: #98a2b3; font-size: 8.5pt; padding-top: 12.5mm; }
+</style>
+</head>
+<body>
+<section class="page">
+    ${this.enteteDocument(etab)}
+    <h1>${b.annuel ? 'الحصيلة السنوية للحراسة' : 'حصيلة الحراسة'}</h1>
+    <div class="sous-titre">${b.annuel ? `السنة الدراسية ${e(b.annee || etab.academicYear || '')} • ${b.sessions.map(x => e(x.nom)).join('، ')}`
+        : `${e(this.type_examen || 'الامتحان')} • السنة الدراسية ${e(etab.academicYear || '')}`}</div>
+    <div class="kpis">
+        <div class="kpi"><span>مجموع الساعات</span><b>${this.formatHeures(b.total)}</b></div>
+        <div class="kpi"><span>${b.annuel ? 'عدد الدورات' : 'عدد الحصص'}</span><b>${b.annuel ? b.sessions.length : b.seances}</b></div>
+        <div class="kpi"><span>المعدل لكل أستاذ</span><b>${this.formatHeures(Math.round(b.moyenne))}</b></div>
+        <div class="kpi"><span>الأكثر</span><b>${this.formatHeures(b.max)}</b></div>
+        <div class="kpi"><span>الأقل</span><b>${this.formatHeures(b.min)}</b></div>
+    </div>
+    <div class="graphe">
+        <div class="graphe-titre">${b.annuel ? 'مجموع ساعات الحراسة لكل أستاذ خلال السنة' : 'ساعات الحراسة لكل أستاذ'} <span>مرتبة من الأكثر إلى الأقل • الخط المتقطع = المعدل</span></div>
+        ${this.svgBilan(b, { largeur: 760 })}
+    </div>
+</section>
+<section class="page">
+    <h2>التفصيل حسب الأستاذ</h2>
+    ${b.annuel ? this.tableBilanAnnuel(b, lignes) : `<table>
+        <thead><tr><th class="c" style="width:7%">ر.ت</th><th>الاسم الكامل</th><th>المادة</th><th class="c">رقم التأجير</th>
+            <th class="c">الحصص</th><th class="c">ساعات الحراسة</th><th class="c">الاحتياط</th><th class="c">ساعات الاحتياط</th></tr></thead>
+        <tbody>${lignes.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${e(l.nom)}</td><td>${e(l.matiere)}</td><td class="c">${e(l.numero) || '—'}</td>
+            <td class="c">${l.surv}</td><td class="c"><b>${this.formatHeures(l.minSurv)}</b></td><td class="c">${l.res || '—'}</td><td class="c">${l.minRes ? this.formatHeures(l.minRes) : '—'}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="4">المجموع (${lignes.length} أستاذ)</td><td class="c">${lignes.reduce((t, l) => t + l.surv, 0)}</td>
+            <td class="c">${this.formatHeures(b.total)}</td><td class="c">${lignes.reduce((t, l) => t + l.res, 0)}</td><td class="c">${this.formatHeures(b.totalRes)}</td></tr></tfoot>
+    </table>`}
+    ${b.exemptes.length ? `<p class="exemptes"><b>المعفون من الحراسة:</b> ${b.exemptes.map(p => e(p.nom) + (p.motifExemption ? ` (${e(p.motifExemption)})` : '')).join('، ')}</p>` : ''}
+    <div class="pied">
+        <div class="fait">${etab.ville ? `حرر بـ ${e(etab.ville)} في: ` : 'في: '}<bdi dir="ltr">${e(this.dateVersTexte(new Date()))}</bdi></div>
+        <div class="signature">
+            <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
+            ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
+            <div class="zone">التوقيع والخاتم</div>
+        </div>
+    </div>
+</section>
+</body>
+</html>`;
     }
 
     // ========== ÉQUITÉ ==========
@@ -2444,8 +4026,9 @@ ${jours.map(page).join('\n')}
 
         const e = t => this.echapper(t);
         const charge = this.chargeProfs();
-        const liste = this.professeurs.map(p => ({ prof: p, ...charge[p.nom] }))
+        const liste = this.professeurs.filter(p => !p.exempte).map(p => ({ prof: p, ...charge[p.nom] }))
             .sort((a, b) => b.surv - a.surv || b.res - a.res || a.prof.nom.localeCompare(b.prof.nom, 'ar'));
+        if (liste.length === 0) { section.style.display = 'none'; return; }
         const valeurs = liste.map(x => x.surv);
         const max = Math.max(...valeurs), min = Math.min(...valeurs);
         const moy = valeurs.reduce((s, v) => s + v, 0) / (valeurs.length || 1);
@@ -2476,6 +4059,7 @@ ${jours.map(page).join('\n')}
     // en respectant les indisponibilités et les contraintes cochées.
     reequilibrer() {
         if (this.affectations.length === 0) return;
+        this.memoriser('موازنة التوزيع');
         let deplacements = 0;
         const bloques = new Set();
         for (let tour = 0; tour < 2000; tour++) {
@@ -2498,10 +4082,10 @@ ${jours.map(page).join('\n')}
         this.saveToLocalStorage();
         const valeurs = Object.values(this.chargeProfs()).map(c => c.surv);
         const ecart = Math.max(...valeurs) - Math.min(...valeurs);
-        Swal.fire(deplacements ? 'تمت الموازنة' : 'لا يوجد تغيير',
-            (deplacements ? `تم نقل ${deplacements} حراسة. ` : '') +
-            (ecart <= 1 ? 'التوزيع الآن متوازن.' : `أقصى فرق متبقٍ: ${ecart} (بسبب عدم التوفر أو القيود).`),
-            deplacements ? 'success' : 'info');
+        if (!deplacements) this.historique.pop(), this.majBoutonAnnuler();
+        this.toast((deplacements ? `تم نقل ${deplacements} حراسة • ` : 'لا يوجد تغيير • ') +
+            (ecart <= 1 ? 'التوزيع الآن متوازن' : `أقصى فرق متبقٍ: ${ecart} (بسبب عدم التوفر أو القيود)`),
+            { annulable: deplacements > 0, type: deplacements ? 'success' : 'info' });
     }
 
     // ========== MODIFICATION MANUELLE ==========
@@ -2586,6 +4170,7 @@ ${jours.map(page).join('\n')}
         const [genre, valeur] = [choix.slice(0, choix.indexOf(':')), choix.slice(choix.indexOf(':') + 1)];
         const s = this.infoSeance(c.matiere);
         let nouveau;
+        this.memoriser(c.actuel ? `تعويض ${c.actuel}` : `إضافة حارس (${c.matiere})`);
 
         if (genre === 'echange') {
             // Les deux profs échangent leurs salles
@@ -2612,29 +4197,19 @@ ${jours.map(page).join('\n')}
         this.rafraichirResultats();
         this.saveToLocalStorage();
         const msg = c.actuel ? `تم تعويض ${c.actuel} بـ ${nouveau}` : `تمت إضافة ${nouveau}`;
-        this.updateStatus(msg);
-        Swal.fire({ toast: true, position: 'bottom-start', icon: 'success', title: msg, showConfirmButton: false, timer: 2500 });
+        this.toast(this.echapper(msg), { annulable: true });
     }
 
     supprimerEdition() {
         const c = this._edition;
         if (!c || !c.actuel) return;
-        Swal.fire({
-            title: 'إزالة الأستاذ',
-            text: `إزالة ${c.actuel} من ${c.type === 'surv' ? 'حراسة ' + c.salle : 'الاحتياط'} (${c.matiere})؟`,
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'نعم، إزالة',
-            cancelButtonText: 'إلغاء'
-        }).then(r => {
-            if (!r.isConfirmed) return;
-            if (c.type === 'surv') this.affectations.splice(c.index, 1);
-            else this.reserves.splice(c.index, 1);
-            this.closeModal('editAssignmentModal');
-            this.rafraichirResultats();
-            this.saveToLocalStorage();
-            this.updateStatus(`تمت إزالة ${c.actuel}`);
-        });
+        this.memoriser(`إزالة ${c.actuel}`);
+        if (c.type === 'surv') this.affectations.splice(c.index, 1);
+        else this.reserves.splice(c.index, 1);
+        this.closeModal('editAssignmentModal');
+        this.rafraichirResultats();
+        this.saveToLocalStorage();
+        this.toast(`تمت إزالة <b>${this.echapper(c.actuel)}</b> من ${c.type === 'surv' ? this.echapper(c.salle) : 'الاحتياط'} (${this.echapper(c.matiere)})`, { annulable: true });
     }
 
     afficherStatsAffectations() {
@@ -2876,8 +4451,7 @@ ${jours.map(page).join('\n')}
                 nom, date: info.date, jour: this.jourSemaine(info.date), debut: info.debut, fin: info.fin,
                 salles, reserves, nonAffectes,
                 nbSurveillants: salles.reduce((s, x) => s + x.profs.length, 0),
-                profsParSalle: Math.max(parseInt(document.getElementById('profsPerRoom').value, 10) || 2,
-                    ...salles.map(x => x.profs.length)),
+                profsParSalle: Math.max(1, ...salles.map(x => Math.max(x.profs.length, this.besoinSalle(x.salle)))),
                 tri: (d ? d.getTime() : 0) + (info.debut ? parseInt(info.debut.replace(':', ''), 10) : 0)
             };
         });
@@ -2893,7 +4467,8 @@ ${jours.map(page).join('\n')}
             return {
                 nom: p.nom, matiere: p.matiere || '', numero: p.numero || '',
                 surv: charge[p.nom].surv, res: charge[p.nom].res,
-                detail: [...seances, ...res.map(m => `${m} (احتياط)`)].join('، ')
+                detail: p.exempte ? `معفى من الحراسة${p.motifExemption ? ' (' + p.motifExemption + ')' : ''}`
+                    : [...seances, ...res.map(m => `${m} (احتياط)`)].join('، ')
             };
         }).sort((a, b) => b.surv - a.surv || a.nom.localeCompare(b.nom, 'ar'));
     }
@@ -3140,7 +4715,7 @@ ${jours.map(page).join('\n')}
             this.nomFichierExport(opts, 'pdf'), document.getElementById('generateExportPdfBtn'));
         if (ok) {
             this.closeModal('excelConfigModal');
-            Swal.fire('تم', 'تم حفظ ملف PDF', 'success');
+            this.toast('تم حفظ ملف PDF');
         }
     }
 
@@ -3296,8 +4871,11 @@ ${pages.join('\n')}
 
     updateStats() {
         const totalProfs = this.professeurs.length;
-        const availableProfs = this.professeurs.filter(p => !p.indisponibilites || p.indisponibilites.length === 0).length;
-        const unavailableProfs = totalProfs - availableProfs;
+        const exemptes = this.professeurs.filter(p => p.exempte).length;
+        const unavailableProfs = this.professeurs.filter(p => !p.exempte && p.indisponibilites && p.indisponibilites.length > 0).length;
+        const availableProfs = totalProfs - exemptes - unavailableProfs;
+        const champExempt = document.getElementById('exemptProfs');
+        if (champExempt) champExempt.textContent = exemptes;
         
         document.getElementById('totalProfs').textContent = totalProfs;
         document.getElementById('availableProfs').textContent = availableProfs;

@@ -48,8 +48,19 @@
     <!-- Barre de statut -->
     <div class="status-bar">
         <div class="status-container">
-            <span id="statusMessage">جاهز • نظام توزيع الأساتذة</span>
-            <span id="profCount">الأساتذة: 0</span>
+            <div class="status-main">
+                <button type="button" id="sessionBtn" class="session-btn" title="تغيير أو إنشاء دورة امتحانية">
+                    <span class="session-btn-label">الدورة:</span>
+                    <b id="sessionBtnNom">—</b>
+                    <span class="session-btn-badge" id="sessionBtnBadge" hidden>مؤرشفة</span>
+                    <span class="session-btn-caret">▾</span>
+                </button>
+                <span id="statusMessage">جاهز • نظام توزيع الأساتذة</span>
+            </div>
+            <div class="status-actions">
+                <button type="button" id="undoBtn" class="undo-btn" disabled title="لا يوجد ما يمكن التراجع عنه">تراجع</button>
+                <span id="profCount">الأساتذة: 0</span>
+            </div>
         </div>
     </div>
 
@@ -174,14 +185,15 @@
                             </div>
                             <div class="form-row">
                                 <div class="form-group">
-                                    <label for="etabDirecteur">صفة الموقع</label>
-                                    <input type="text" id="etabDirecteur" class="form-control" value="مدير المؤسسة">
+                                    <label for="etabDirecteur">صفة المسؤول عن التوقيع</label>
+                                    <input type="text" id="etabDirecteur" class="form-control" value="المسؤول" placeholder="مثال: مدير المؤسسة، الحارس العام، رئيس المركز">
                                 </div>
                                 <div class="form-group">
-                                    <label for="etabDirecteurNom">اسم المدير <span class="optional">(اختياري)</span></label>
+                                    <label for="etabDirecteurNom">اسم المسؤول <span class="optional">(اختياري)</span></label>
                                     <input type="text" id="etabDirecteurNom" class="form-control">
                                 </div>
                             </div>
+                            <p class="hint-inline">تظهر هذه الصفة فوق خانة التوقيع في جميع الوثائق: الاستدعاءات، أوراق التوقيع، جدول الحراسة والحصيلة.</p>
                         </fieldset>
 
                         <fieldset class="fieldset">
@@ -228,6 +240,10 @@
                         <h3>مع عدم التوفر</h3>
                         <p id="unavailableProfs">0</p>
                     </div>
+                    <div class="stat-card">
+                        <h3>معفون من الحراسة</h3>
+                        <p id="exemptProfs">0</p>
+                    </div>
                 </div>
                 <div class="toolbar">
                     <div class="toolbar-group">
@@ -240,6 +256,7 @@
                         <span class="toolbar-label">الأستاذ المحدد</span>
                         <button class="btn btn-secondary" id="editProfessorBtn">تعديل</button>
                         <button class="btn btn-secondary" id="manageUnavailabilityBtn">عدم التوفر</button>
+                        <button class="btn btn-secondary" id="toggleExemptBtn">إعفاء من الحراسة</button>
                         <button class="btn btn-outline-danger" id="deleteUnavailabilityBtn">حذف عدم التوفر</button>
                         <button class="btn btn-outline-danger" id="deleteProfessorBtn">حذف</button>
                     </div>
@@ -249,16 +266,27 @@
                         <button class="btn btn-outline-danger" id="deleteAllProfessorsBtn">حذف الجميع</button>
                     </div>
                 </div>
-                <p class="hint">انقر على سطر في الجدول لتحديد الأستاذ.</p>
+                <div class="table-tools">
+                    <input type="search" id="profSearch" class="form-control search-input" placeholder="بحث بالاسم أو المادة أو رقم التأجير...">
+                    <select id="profFilter" class="form-control">
+                        <option value="tous">جميع الأساتذة</option>
+                        <option value="dispo">المتاحون</option>
+                        <option value="indispo">مع عدم التوفر</option>
+                        <option value="exempte">المعفون من الحراسة</option>
+                        <option value="sansMatiere">بدون مادة</option>
+                    </select>
+                    <span class="muted" id="profCountInfo"></span>
+                </div>
+                <p class="hint">انقر على سطر لتحديد الأستاذ، وعلى عنوان عمود لترتيب الجدول.</p>
                 <div class="table-container">
                     <table class="data-table" id="professorsTable">
                         <thead>
                             <tr>
-                                <th>الاسم الكامل</th>
-                                <th>المادة</th>
-                                <th>رقم تأجير</th>
-                                <th>فترات عدم التوفر</th>
-                                <th>الحالة</th>
+                                <th class="sortable" data-sort="nom">الاسم الكامل</th>
+                                <th class="sortable" data-sort="matiere">المادة</th>
+                                <th class="sortable" data-sort="numero">رقم تأجير</th>
+                                <th class="sortable" data-sort="indispo">فترات عدم التوفر</th>
+                                <th class="sortable" data-sort="statut">الحالة</th>
                             </tr>
                         </thead>
                         <tbody id="professorsTableBody">
@@ -300,6 +328,10 @@
                                 <label>عدد الأساتذة الاحتياطيين لكل حصة:</label>
                                 <input type="number" id="reserveCount" class="form-control" value="1" min="0">
                             </div>
+                        </div>
+                        <div class="salles-resume">
+                            <span id="sallesResume" class="muted"></span>
+                            <button type="button" class="btn btn-secondary" id="editRoomsBtn">تسمية القاعات وعدد الحراس</button>
                         </div>
                     </div>
                     <!-- Configuration des matières -->
@@ -352,6 +384,24 @@
                                     توزيع متوازن: نفس عدد الحراسات تقريبا لكل أستاذ
                                 </label>
                             </div>
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="constraint5" checked>
+                                <label for="constraint5">
+                                    تجنب حصتين متتاليتين لنفس الأستاذ (أقل من نصف ساعة بينهما)
+                                </label>
+                            </div>
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="constraint6" checked>
+                                <label for="constraint6">
+                                    توازن سنوي: الأساتذة الذين حرسوا أكثر في الدورات السابقة من نفس السنة يُطلبون أقل
+                                </label>
+                            </div>
+                            <div class="constraint-number">
+                                <label for="maxPerDay">الحد الأقصى للحراسات في اليوم لكل أستاذ</label>
+                                <input type="number" id="maxPerDay" class="form-control" min="0" value="0">
+                                <small class="muted">0 = بدون حد. الحراسة والاحتياط يحتسبان معا.</small>
+                            </div>
+                            <p class="hint-inline">الأساتذة المعفون من الحراسة (المدير، الحارس العام...) يحددون من تبويب «الأساتذة».</p>
                         </div>
                     </div>
                 </div>
@@ -372,13 +422,22 @@
                         <span class="toolbar-label">الوثائق</span>
                         <button class="btn btn-secondary" id="convocationBtn">الاستدعاءات</button>
                         <button class="btn btn-secondary" id="planningBtn">جدول الحراسة للتعليق</button>
+                        <button class="btn btn-secondary" id="emargementBtn">أوراق التوقيع</button>
                         <button class="btn btn-secondary" id="exportExcelBtn">تصدير التوزيع (Excel / PDF)</button>
                     </div>
                 </div>
                 <div class="stats-cards" id="assignmentsStats">
                     <!-- Les statistiques seront ajoutées ici -->
                 </div>
-                <div class="table-container">
+                <div class="vue-bar" id="vueBar" style="display:none">
+                    <div class="segmented" role="tablist">
+                        <button type="button" class="seg-btn active" data-vue="matiere">حسب المادة</button>
+                        <button type="button" class="seg-btn" data-vue="prof">حسب الأستاذ</button>
+                    </div>
+                    <input type="search" id="vueProfsSearch" class="form-control search-input" placeholder="بحث عن أستاذ..." style="display:none">
+                </div>
+                <div id="vueProfs" class="table-container" style="display:none"></div>
+                <div class="table-container" id="vueMatieres">
                     <table class="data-table" id="assignmentsTable">
                         <thead>
                             <tr>
@@ -423,8 +482,33 @@
                     </table>
                 </div>
             </div>
+
+            <!-- Bilan final : heures de surveillance par professeur -->
+            <div class="card" id="bilanSection" style="display:none">
+                <div class="card-header card-header-actions">
+                    <h2><i class="fas fa-chart-column"></i> الحصيلة النهائية: ساعات الحراسة</h2>
+                    <div class="bilan-actions">
+                        <div class="segmented" id="bilanPortee">
+                            <button type="button" class="seg-btn active" data-portee="session">هذه الدورة</button>
+                            <button type="button" class="seg-btn" data-portee="annee">السنة الدراسية كاملة</button>
+                        </div>
+                        <button class="btn btn-primary" id="bilanPdfBtn">تحميل الحصيلة PDF</button>
+                    </div>
+                </div>
+                <p class="bilan-note" id="bilanNote" hidden></p>
+                <div class="bilan-kpis" id="bilanKpis"></div>
+                <div class="bilan-chart-wrap">
+                    <div class="bilan-chart-titre">
+                        <span id="bilanChartTitre">ساعات الحراسة لكل أستاذ</span>
+                        <span class="muted">مرتبة من الأكثر إلى الأقل • الخط المتقطع = المعدل</span>
+                    </div>
+                    <div id="bilanChart" class="bilan-chart"></div>
+                    <div id="bilanTooltip" class="chart-tooltip" hidden></div>
+                </div>
+            </div>
         </section>
     </main>
+    <div id="toastZone" class="toast-zone" aria-live="polite"></div>
 
     <!-- Modals -->
     <!-- Modal Ajouter/Modifier Professeur -->
@@ -447,6 +531,16 @@
                     <div class="form-group">
                         <label>رقم تأجير (اختياري)</label>
                         <input type="text" id="rentalNumber" class="form-control">
+                    </div>
+                    <div class="exempt-box">
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="exemptCheck">
+                            <label for="exemptCheck">معفى من الحراسة</label>
+                        </div>
+                        <div class="form-group" id="exemptReasonGroup">
+                            <label for="exemptReason">سبب الإعفاء <span class="optional">(اختياري)</span></label>
+                            <input type="text" id="exemptReason" class="form-control" placeholder="مثال: المدير، الحارس العام، رخصة مرضية">
+                        </div>
                     </div>
                 </form>
             </div>
@@ -623,7 +717,7 @@
                 </div>
                 <div class="checkbox-group">
                     <input type="checkbox" id="planningSignature" checked>
-                    <label for="planningSignature">إضافة خانة توقيع المدير</label>
+                    <label for="planningSignature">إضافة خانة توقيع المسؤول</label>
                 </div>
                 <div class="etab-summary">
                     <div class="etab-summary-text"></div>
@@ -640,6 +734,141 @@
                 <button class="btn btn-secondary close-btn">
                     إلغاء
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Sessions -->
+    <div id="sessionsModal" class="modal">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3><i class="fas fa-layer-group"></i> الدورات الامتحانية</h3>
+                <button class="close-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="sessions-top">
+                    <button type="button" class="btn btn-primary" id="newSessionBtn">+ دورة جديدة</button>
+                    <div class="checkbox-group sessions-archives">
+                        <input type="checkbox" id="showArchivedSessions">
+                        <label for="showArchivedSessions">عرض الدورات المؤرشفة <span id="archivedCount" class="muted"></span></label>
+                    </div>
+                </div>
+                <div id="sessionsList" class="sessions-list"></div>
+                <p class="hint-inline">لائحة الأساتذة ومعلومات المؤسسة مشتركة بين جميع الدورات. لكل دورة موادها وقاعاتها وعدم توفر أساتذتها وتوزيعها.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Nouvelle session -->
+    <div id="newSessionModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="fas fa-plus"></i> <span id="newSessionTitle">دورة جديدة</span></h3>
+                <button class="close-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="nsNom">اسم الدورة</label>
+                    <input type="text" id="nsNom" class="form-control" placeholder="مثال: الدورة الأولى - يونيو 2026">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="nsType">نوع الامتحان</label>
+                        <input type="text" id="nsType" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label for="nsAnnee">السنة الدراسية</label>
+                        <input type="text" id="nsAnnee" class="form-control" placeholder="2025-2026">
+                    </div>
+                </div>
+                <div class="choice-cards choice-cards-2 ns-mode">
+                    <label class="choice-card">
+                        <input type="radio" name="nsMode" value="copie" checked>
+                        <span class="choice-body"><b>نسخة من دورة</b><small>الاحتفاظ بالمواد والقاعات والقيود ثم تعديل التواريخ</small></span>
+                    </label>
+                    <label class="choice-card">
+                        <input type="radio" name="nsMode" value="vide">
+                        <span class="choice-body"><b>دورة فارغة</b><small>بدون مواد ولا توزيع</small></span>
+                    </label>
+                </div>
+                <div id="nsCopieOptions">
+                    <div class="form-group">
+                        <label for="nsSource">الدورة المصدر</label>
+                        <select id="nsSource" class="form-control"></select>
+                    </div>
+                    <div class="ns-options">
+                        <div class="checkbox-group"><input type="checkbox" id="nsMatieres" checked><label for="nsMatieres">المواد والتوقيت</label></div>
+                        <div class="checkbox-group"><input type="checkbox" id="nsSalles" checked><label for="nsSalles">القاعات والقيود</label></div>
+                        <div class="checkbox-group"><input type="checkbox" id="nsIndispos"><label for="nsIndispos">عدم توفر الأساتذة</label></div>
+                        <div class="checkbox-group"><input type="checkbox" id="nsAffect"><label for="nsAffect">التوزيع والاحتياط</label></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-success" id="createSessionBtn">إنشاء وفتح الدورة</button>
+                <button class="btn btn-secondary close-btn">إلغاء</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Salles -->
+    <div id="sallesModal" class="modal">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3><i class="fas fa-door-open"></i> القاعات</h3>
+                <button class="close-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="info-text"><span>سمّ كل قاعة كما تريدها في الوثائق (مثال: مختبر 1، القاعة المغطاة) وحدد عدد الحراس فيها. اترك العدد فارغا لاستعمال العدد العام.</span></p>
+                <div class="table-container salles-table-wrap">
+                    <table class="data-table salles-table">
+                        <thead><tr><th class="c" style="width:56px">ر.ت</th><th>اسم القاعة</th><th style="width:150px">عدد الحراس</th><th style="width:70px"></th></tr></thead>
+                        <tbody id="sallesTableBody"></tbody>
+                    </table>
+                </div>
+                <div class="btn-row salles-actions">
+                    <button type="button" class="btn btn-secondary" id="addRoomBtn">+ إضافة قاعة</button>
+                    <span class="muted" id="sallesTotal"></span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-success" id="saveRoomsBtn">حفظ القاعات</button>
+                <button class="btn btn-secondary close-btn">إلغاء</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Feuilles d'émargement (PDF) -->
+    <div id="emargementModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="fas fa-file-signature"></i> أوراق توقيع الحراس</h3>
+                <button class="close-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="emargementPortee">الحصص:</label>
+                    <select id="emargementPortee" class="form-control"></select>
+                </div>
+                <div class="checkbox-group">
+                    <input type="checkbox" id="emargementReserves" checked>
+                    <label for="emargementReserves">إضافة الأساتذة الاحتياطيين</label>
+                </div>
+                <div class="checkbox-group">
+                    <input type="checkbox" id="emargementSortie" checked>
+                    <label for="emargementSortie">إضافة خانة «ساعة الخروج»</label>
+                </div>
+                <div class="etab-summary">
+                    <div class="etab-summary-text"></div>
+                    <button type="button" class="btn btn-link edit-etab-btn">تعديل معلومات المؤسسة</button>
+                </div>
+                <p class="info-text">
+                    <span>صفحة لكل حصة: القاعات والحراس مع خانات ساعة الحضور والتوقيع، تُسلم للحارس العام يوم الامتحان.</span>
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-success" id="generateEmargementBtn">تحميل PDF</button>
+                <button class="btn btn-secondary close-btn">إلغاء</button>
             </div>
         </div>
     </div>
