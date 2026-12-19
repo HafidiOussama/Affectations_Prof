@@ -116,7 +116,6 @@ class ApplicationAffectation {
     init() {
         const joursExamens = () => this.joursExamens().map(j => j.date);
         this.joursIndispo = new ChampDates(document.getElementById('unavailabilityDays'), { suggestions: joursExamens });
-        this.joursAleatoires = new ChampDates(document.getElementById('randomCustomDays'), { suggestions: joursExamens });
         this.bindEvents();
         this.chargerEtablissement();
         this.loadFromLocalStorage();
@@ -298,17 +297,6 @@ class ApplicationAffectation {
             });
         });
 
-        // Indisponibilités aléatoires pour tous les professeurs
-        document.getElementById('randomUnavailabilityBtn').addEventListener('click', () => this.ouvrirIndispoAleatoire());
-        document.getElementById('applyRandomUnavailabilityBtn').addEventListener('click', () => this.appliquerIndispoAleatoire());
-        document.querySelectorAll('#randomUnavailabilityModal .close-btn').forEach(btn => {
-            btn.addEventListener('click', () => this.closeModal('randomUnavailabilityModal'));
-        });
-        document.querySelectorAll('input[name="randomSource"]').forEach(r => {
-            r.addEventListener('change', () => {
-                this.joursAleatoires.desactiver(!document.getElementById('randomSourceCustom').checked);
-            });
-        });
         document.getElementById('extractSubjectsBtn').addEventListener('click', () => this.extraireMatieres());
 
         // Boutons Paramètres
@@ -1023,135 +1011,6 @@ class ApplicationAffectation {
         return [...jours.values()];
     }
 
-    // ========== INDISPONIBILITÉS ALÉATOIRES ==========
-
-    ouvrirIndispoAleatoire() {
-        if (this.professeurs.length === 0) {
-            Swal.fire('تنبيه', 'لا يوجد أساتذة. يرجى إضافة الأساتذة أولاً', 'warning');
-            return;
-        }
-        const jours = this.joursExamens();
-        const nbFenetres = jours.reduce((n, j) => n + j.periodes.size, 0);
-        const info = document.getElementById('randomExamDaysInfo');
-        const optExams = document.getElementById('randomSourceExams');
-        if (jours.length > 0) {
-            info.textContent = `(${jours.length} يوم • ${nbFenetres} فترة)`;
-            optExams.disabled = false;
-            optExams.checked = true;
-            this.joursAleatoires.desactiver(true);
-        } else {
-            info.textContent = '(لم يتم تحديد مواد بعد)';
-            optExams.disabled = true;
-            document.getElementById('randomSourceCustom').checked = true;
-            this.joursAleatoires.desactiver(false);
-        }
-        this.joursAleatoires.afficher();
-        this.showModal('randomUnavailabilityModal');
-    }
-
-    appliquerIndispoAleatoire() {
-        const source = document.getElementById('randomSourceCustom').checked ? 'custom' : 'exams';
-        const unite = document.getElementById('randomUnit').value;      // 'demi' | 'jour'
-        const nombre = parseInt(document.getElementById('randomCount').value, 10);
-        const cible = document.getElementById('randomTarget').value;     // 'all' | 'free'
-        const mode = document.getElementById('randomMode').value;        // 'add' | 'replace'
-
-        if (!Number.isInteger(nombre) || nombre < 1) {
-            Swal.fire('خطأ', 'يرجى إدخال مدة صحيحة (1 أو أكثر)', 'error');
-            return;
-        }
-
-        // 1) Liste des jours disponibles pour le tirage
-        let jours;
-        if (source === 'exams') {
-            jours = this.joursExamens();
-        } else {
-            const vus = new Set();
-            jours = this.joursAleatoires.dates().filter(j => {
-                const cle = this.normaliserDate(j);
-                if (vus.has(cle)) return false;
-                vus.add(cle);
-                return true;
-            }).map(date => ({ date, periodes: new Set(['matin', 'soir']) }));
-        }
-        if (jours.length === 0) {
-            Swal.fire('خطأ', 'لا توجد أيام للاختيار منها', 'error');
-            return;
-        }
-
-        // 2) Unités tirables : une période (demi-journée) ou un jour entier
-        const unites = unite === 'jour'
-            ? jours.map(j => ({ cle: this.normaliserDate(j.date), creneaux: [[j.date, 'matin'], [j.date, 'soir']] }))
-            : jours.flatMap(j => [...j.periodes].map(p => ({ cle: `${this.normaliserDate(j.date)}-${p}`, creneaux: [[j.date, p]] })));
-
-        if (nombre > unites.length) {
-            Swal.fire('خطأ', `المدة المطلوبة (${nombre}) أكبر من عدد ${unite === 'jour' ? 'الأيام' : 'الفترات'} المتاحة (${unites.length})`, 'error');
-            return;
-        }
-
-        const profsCibles = this.professeurs.filter(p =>
-            cible === 'all' || !p.indisponibilites || p.indisponibilites.length === 0);
-        if (profsCibles.length === 0) {
-            Swal.fire('تنبيه', 'لا يوجد أساتذة مطابقون للاختيار', 'info');
-            return;
-        }
-
-        const texteUnite = unite === 'jour' ? 'يوم كامل' : 'فترة';
-        Swal.fire({
-            title: 'تأكيد التوزيع العشوائي',
-            html: `سيتم إعطاء <b>${nombre} ${texteUnite}</b> من عدم التوفر لـ <b>${profsCibles.length}</b> أستاذ` +
-                  (mode === 'replace' ? '<br>سيتم <b>استبدال</b> عدم التوفر الحالي لهؤلاء الأساتذة.' : ''),
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'نعم، تطبيق',
-            cancelButtonText: 'إلغاء'
-        }).then(res => {
-            if (!res.isConfirmed) return;
-
-            const melanger = arr => {
-                for (let i = arr.length - 1; i > 0; i--) {
-                    const k = Math.floor(Math.random() * (i + 1));
-                    [arr[i], arr[k]] = [arr[k], arr[i]];
-                }
-                return arr;
-            };
-
-            this.memoriser('عدم التوفر العشوائي');
-            if (mode === 'replace') profsCibles.forEach(p => { p.indisponibilites = []; });
-
-            // Charge de chaque unité = nb de profs déjà indisponibles dessus (pour équilibrer)
-            const charge = new Map(unites.map(u => [u.cle, 0]));
-            const uniteOccupee = (prof, u) => u.creneaux.some(([d, p]) => this.estIndisponible(prof, d, p));
-            this.professeurs.forEach(prof => {
-                unites.forEach(u => { if (uniteOccupee(prof, u)) charge.set(u.cle, charge.get(u.cle) + 1); });
-            });
-
-            melanger([...profsCibles]).forEach(prof => {
-                // Unités libres pour ce prof, les moins chargées d'abord, ex æquo tirés au hasard
-                const choix = melanger(unites.filter(u => !uniteOccupee(prof, u)))
-                    .sort((a, b) => charge.get(a.cle) - charge.get(b.cle))
-                    .slice(0, nombre);
-                if (!prof.indisponibilites) prof.indisponibilites = [];
-                choix.forEach(u => {
-                    u.creneaux.forEach(([d, p]) => {
-                        if (!this.estIndisponible(prof, d, p)) prof.indisponibilites.push([d, p]);
-                    });
-                    charge.set(u.cle, charge.get(u.cle) + 1);
-                });
-            });
-
-            this.afficherProfesseurs();
-            this.updateStats();
-            this.saveToLocalStorage();
-            this.closeModal('randomUnavailabilityModal');
-
-            // Nombre minimum de profs encore disponibles sur une même période
-            const minDispo = Math.min(...jours.flatMap(j => [...j.periodes].map(p =>
-                this.professeurs.filter(prof => !this.estIndisponible(prof, j.date, p)).length)));
-            this.toast(`تم إعطاء عدم التوفر لـ ${profsCibles.length} أستاذ • أقل عدد متوفر في نفس الفترة: <b>${minDispo}</b>`, { annulable: true });
-        });
-    }
-
     // ========== INFORMATIONS DE L'ÉTABLISSEMENT ==========
 
     lireEtablissement() {
@@ -1546,21 +1405,24 @@ class ApplicationAffectation {
             const numero = etab.numeroter ? String(numeroDebut + indexPage).padStart(3, '0') : '';
             // Plus il y a de séances, plus la mise en page se resserre ; au-delà, la suite passe en page 2
             const densite = seances.length > 10 ? ' tres-compact' : (seances.length > 5 ? ' compact' : '');
+            // Autres surveillants de la salle : une colonne chacun (المراقب الثاني، الثالث...)
+            const nbAutres = colCollegues ? Math.max(0, ...seances.map(s => s.collegues.length)) : 0;
+            const rangs = ['الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس'];
             const badgeRes = '<span class="badge-res">احتياطي</span>';
             const lignes = seances.map((s, i) => `
                 <tr>
                     <td class="c">${i + 1}</td>
-                    <td><b>${e(s.matiere)}</b>${!colSalle && s.reserve ? ' ' + badgeRes : ''}</td>
                     <td class="nowrap">${s.jour ? `<span class="jour">${e(s.jour)}</span> ` : ''}${e(s.date)}</td>
+                    <td><b>${e(s.matiere)}</b>${!colSalle && s.reserve ? ' ' + badgeRes : ''}</td>
                     <td class="c ltr nowrap">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</td>
                     ${colSalle ? `<td class="c nowrap">${s.reserve ? badgeRes : e(s.salle)}</td>` : ''}
-                    ${colCollegues ? `<td class="small">${s.collegues.length ? s.collegues.map(e).join(seances.length > 5 ? '، ' : '<br>') : '—'}</td>` : ''}
+                    ${colCollegues ? Array.from({ length: nbAutres }, (_, k) => `<td class="small nowrap">${s.collegues[k] ? e(s.collegues[k]) : '—'}</td>`).join('') : ''}
                 </tr>`).join('');
 
             // Largeurs des colonnes selon celles qui sont affichées
-            const cols = [['ر.ت', 5, 'c'], ['المادة', 22, ''], ['التاريخ', 22, ''], ['التوقيت', 15, 'c']];
+            const cols = [['ر.ت', 5, 'c'], ['التاريخ', 22, ''], ['المادة', 22, ''], ['التوقيت', 15, 'c']];
             if (colSalle) cols.push(['القاعة', 11, 'c']);
-            if (colCollegues) cols.push(['زملاء الحراسة', 25, '']);
+            for (let k = 0; k < nbAutres; k++) cols.push([`المراقب ${rangs[k] || k + 2}`, nbAutres > 1 ? 17 : 25, 'c']);
             const total = cols.reduce((t, c) => t + c[1], 0);
             const entetes = cols.map(([t, w, c]) => `<th${c ? ` class="${c}"` : ''} style="width:${(w * 100 / total).toFixed(1)}%">${t}</th>`).join('');
 
@@ -2746,6 +2608,7 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
             table.innerHTML = `
                 <thead>
                     <tr>
+                        <th class="drag-col"></th>
                         <th>اسم المادة</th>
                         <th>تاريخ الامتحان</th>
                         <th>توقيت جاهز</th>
@@ -2785,7 +2648,9 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
             
             this.matieres.forEach((matiere, i) => {
                 const tr = document.createElement('tr');
+                tr.dataset.index = i;
                 tr.innerHTML = `
+                    <td class="drag-cell"><span class="drag-handle" title="اسحب لتغيير ترتيب المادة"><i class="fas fa-grip-vertical"></i></span></td>
                     <td><input type="text" class="form-control" data-field="nom" data-index="${i}" value="${matiere.nom || ''}"></td>
                     <td><input type="date" class="form-control" data-field="date" data-index="${i}" value="${this.dateVersIso(matiere.date)}"></td>
                     <td>${this.selectCreneau(i, matiere)}</td>
@@ -2806,6 +2671,50 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                 tbody.appendChild(tr);
             });
             
+            // Glisser-déposer : on saisit la poignée, on lâche au-dessus ou au-dessous d'une autre ligne
+            let source = null;
+            const nettoyer = () => tbody.querySelectorAll('.drop-avant, .drop-apres, .dragging')
+                .forEach(x => x.classList.remove('drop-avant', 'drop-apres', 'dragging'));
+            tbody.addEventListener('mousedown', (e) => {
+                const poignee = e.target.closest('.drag-handle');
+                if (poignee) poignee.closest('tr').draggable = true;
+            });
+            tbody.addEventListener('mouseup', () => tbody.querySelectorAll('tr[draggable="true"]').forEach(tr => { tr.draggable = false; }));
+            tbody.addEventListener('dragstart', (e) => {
+                const tr = e.target.closest('tr');
+                if (!tr || !tr.draggable) { e.preventDefault(); return; }
+                source = parseInt(tr.dataset.index, 10);
+                tr.classList.add('dragging');
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(source));
+            });
+            tbody.addEventListener('dragover', (e) => {
+                if (source === null) return;
+                e.preventDefault();
+                const tr = e.target.closest('tr');
+                tbody.querySelectorAll('.drop-avant, .drop-apres').forEach(x => x.classList.remove('drop-avant', 'drop-apres'));
+                if (!tr || parseInt(tr.dataset.index, 10) === source) return;
+                const r = tr.getBoundingClientRect();
+                tr.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-avant' : 'drop-apres');
+            });
+            tbody.addEventListener('drop', (e) => {
+                e.preventDefault();
+                const tr = e.target.closest('tr');
+                const de = source;
+                if (de === null || !tr) return;
+                const apres = tr.classList.contains('drop-apres');
+                const cible = parseInt(tr.dataset.index, 10);
+                nettoyer();
+                source = null;
+                if (cible !== de) this.deplacerMatiere(de, apres ? cible + 1 : cible);
+            });
+            tbody.addEventListener('dragend', (e) => {
+                nettoyer();
+                source = null;
+                const tr = e.target.closest && e.target.closest('tr');
+                if (tr) tr.draggable = false;
+            });
+
             tbody.addEventListener('click', (e) => {
                 const dup = e.target.closest('.dup-matiere');
                 if (dup) { this.dupliquerMatiere(parseInt(dup.dataset.index, 10)); return; }
@@ -2844,6 +2753,17 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         } catch (error) {
             Swal.fire('خطأ', `خطأ في توليد نموذج المواد: ${error.message}`, 'error');
         }
+    }
+
+    // Déplace une matière à la position « vers » (index avant déplacement)
+    deplacerMatiere(de, vers) {
+        if (vers > de) vers--;
+        if (vers === de || de < 0 || de >= this.matieres.length) return;
+        this.memoriser('ترتيب المواد');
+        const [m] = this.matieres.splice(de, 1);
+        this.matieres.splice(vers, 0, m);
+        this.genererFormulaireMatieres();
+        this.toast(`تم نقل «${this.echapper(m.nom || 'المادة')}» إلى الرتبة ${vers + 1}`, { annulable: true });
     }
 
     updateHeuresPeriode(index, periode) {
@@ -4792,10 +4712,10 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                     ${opts.reserves ? `<div><b>${(this.reserves || []).length}</b><span>احتياط</span></div>` : ''}
                 </div>
                 <table class="tab">
-                    <thead><tr><th class="c">ر.ت</th><th>المادة</th><th>التاريخ</th><th class="c">التوقيت</th>
+                    <thead><tr><th class="c">ر.ت</th><th>التاريخ</th><th>المادة</th><th class="c">التوقيت</th>
                         <th class="c">القاعات</th><th class="c">الحراس</th>${opts.reserves ? '<th class="c">الاحتياط</th>' : ''}<th class="c">غير الموزعين</th></tr></thead>
                     <tbody>${matieres.map((m, i) => `<tr>
-                        <td class="c">${i + 1}</td><td><b>${e(m.nom)}</b></td><td class="nw">${e(m.jour)} <bdi dir="ltr">${e(m.date)}</bdi></td>
+                        <td class="c">${i + 1}</td><td class="nw">${e(m.jour)} <bdi dir="ltr">${e(m.date)}</bdi></td><td><b>${e(m.nom)}</b></td>
                         <td class="c nw">${heure(m)}</td><td class="c">${m.salles.length}</td><td class="c">${m.nbSurveillants}</td>
                         ${opts.reserves ? `<td class="c">${m.reserves.length}</td>` : ''}<td class="c">${m.nonAffectes.length}</td></tr>`).join('')}
                     </tbody>
