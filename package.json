@@ -1,7 +1,7 @@
 {
   "name": "affectations-prof",
   "productName": "Affectations Prof",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Répartition des professeurs pour la surveillance des examens",
   "main": "main.js",
   "author": "Hafidi Oussama",

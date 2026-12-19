@@ -262,7 +262,6 @@
                     </div>
                     <div class="toolbar-group">
                         <span class="toolbar-label">جميع الأساتذة</span>
-                        <button class="btn btn-secondary" id="randomUnavailabilityBtn">عدم توفر عشوائي</button>
                         <button class="btn btn-outline-danger" id="deleteAllProfessorsBtn">حذف الجميع</button>
                     </div>
                 </div>
@@ -597,73 +596,6 @@
         </div>
     </div>
 
-    <!-- Modal Indisponibilités aléatoires (pour tous les professeurs) -->
-    <div id="randomUnavailabilityModal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h3><i class="fas fa-shuffle"></i> توزيع عشوائي لعدم التوفر</h3>
-                <button class="close-btn">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label>مصدر الأيام:</label>
-                    <div class="radio-group">
-                        <input type="radio" name="randomSource" id="randomSourceExams" value="exams" checked>
-                        <label for="randomSourceExams">أيام الامتحانات المحددة في الإعدادات <span id="randomExamDaysInfo" class="muted"></span></label>
-                    </div>
-                    <div class="radio-group">
-                        <input type="radio" name="randomSource" id="randomSourceCustom" value="custom">
-                        <label for="randomSourceCustom">قائمة أيام مخصصة</label>
-                    </div>
-                    <div class="date-multi" id="randomCustomDays"></div>
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="randomCount">مدة عدم التوفر لكل أستاذ:</label>
-                        <input type="number" id="randomCount" class="form-control" min="1" value="1">
-                    </div>
-                    <div class="form-group">
-                        <label for="randomUnit">الوحدة:</label>
-                        <select id="randomUnit" class="form-control">
-                            <option value="demi">فترة (نصف يوم)</option>
-                            <option value="jour">يوم كامل (صباح + مساء)</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="randomTarget">تطبيق على:</label>
-                        <select id="randomTarget" class="form-control">
-                            <option value="all">جميع الأساتذة</option>
-                            <option value="free">الأساتذة الذين ليس لديهم عدم توفر فقط</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="randomMode">عدم التوفر الحالي:</label>
-                        <select id="randomMode" class="form-control">
-                            <option value="add">الاحتفاظ به وإضافة الجديد</option>
-                            <option value="replace">استبداله بالجديد</option>
-                        </select>
-                    </div>
-                </div>
-
-                <p class="info-text">
-                    يتم اختيار الأيام بشكل عشوائي ومتوازن، حتى لا يكون عدد كبير من الأساتذة غير متوفرين في نفس الفترة.
-                </p>
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-success" id="applyRandomUnavailabilityBtn">
-                    تطبيق
-                </button>
-                <button class="btn btn-secondary close-btn">
-                    إلغاء
-                </button>
-            </div>
-        </div>
-    </div>
-
     <!-- Modal Modifier une affectation (remplacer / échanger / réserve) -->
     <div id="editAssignmentModal" class="modal">
         <div class="modal-content">
@@ -966,7 +898,7 @@
                     <div class="conv-cols">
                         <span class="muted">المادة، التاريخ والتوقيت دائما، مع:</span>
                         <label class="checkbox-group"><input type="checkbox" id="convColSalle" checked> القاعة</label>
-                        <label class="checkbox-group"><input type="checkbox" id="convColCollegues" checked> زملاء الحراسة</label>
+                        <label class="checkbox-group"><input type="checkbox" id="convColCollegues" checked> المراقب الثاني والثالث</label>
                     </div>
                 </div>
                 <div class="form-group">
