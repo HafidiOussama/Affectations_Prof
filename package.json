@@ -1,0 +1,50 @@
+{
+  "name": "affectations-prof",
+  "productName": "Affectations Prof",
+  "version": "1.0.0",
+  "description": "Répartition des professeurs pour la surveillance des examens",
+  "main": "main.js",
+  "author": "Hafidi Oussama",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.hafidi.affectationsprof",
+    "productName": "Affectations Prof",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "app.js",
+      "style.css",
+      "vendor/**/*",
+      "package.json",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "signAndEditExecutable": false,
+      "icon": "assets/icon.ico"
+    },
+    "artifactName": "Affectations-Prof-${version}-Windows.${ext}"
+  },
+  "devDependencies": {
+    "@fontsource/cairo": "^5.3.1",
+    "@fortawesome/fontawesome-free": "6.4.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "exceljs": "^4.4.0",
+    "sweetalert2": "^11.26.27",
+    "xlsx": "^0.18.5"
+  },
+  "allowScripts": {
+    "electron@45.7.0": true
+  }
+}
