@@ -942,6 +942,33 @@
                     <input type="number" id="convocationNumeroDebut" class="form-control" min="1" value="1">
                     <span class="muted" id="convocationNumeroApercu"></span>
                 </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="convNiveau">المستوى المعني بالامتحان <span class="optional">(اختياري)</span></label>
+                        <input type="text" id="convNiveau" class="form-control" list="convNiveaux" placeholder="مثال: الثالثة ثانوي إعدادي">
+                        <datalist id="convNiveaux">
+                            <option value="السادس ابتدائي">
+                            <option value="الأولى ثانوي إعدادي">
+                            <option value="الثانية ثانوي إعدادي">
+                            <option value="الثالثة ثانوي إعدادي">
+                            <option value="الجذع المشترك">
+                            <option value="الأولى بكالوريا">
+                            <option value="الثانية بكالوريا">
+                        </datalist>
+                    </div>
+                    <div class="form-group">
+                        <label for="convDoura">الدورة <span class="optional">(اختياري)</span></label>
+                        <input type="text" id="convDoura" class="form-control" placeholder="مثال: دورة يناير 2027">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>أعمدة جدول الحصص:</label>
+                    <div class="conv-cols">
+                        <span class="muted">المادة، التاريخ والتوقيت دائما، مع:</span>
+                        <label class="checkbox-group"><input type="checkbox" id="convColSalle" checked> القاعة</label>
+                        <label class="checkbox-group"><input type="checkbox" id="convColCollegues" checked> زملاء الحراسة</label>
+                    </div>
+                </div>
                 <div class="form-group">
                     <label for="convocationNote">ملاحظة تظهر في الاستدعاء (اختياري):</label>
                     <textarea id="convocationNote" class="form-control" rows="2"></textarea>

@@ -1848,3 +1848,13 @@ td.cell-na { background: repeating-linear-gradient(135deg, #f8fafc 0 6px, #eef1f
 .chart-tooltip hr { border: none; border-top: 1px solid var(--border-color); margin: 4px 0; }
 #sessionsModal .modal-content { max-width: 860px; }
 .session-actions { flex-wrap: nowrap; }
+
+/* En-tête des documents : trois colonnes centrées */
+.doc-preview .entete.entete3 { display: grid; grid-template-columns: 38% 24% 38%; align-items: center; gap: 0; }
+.doc-preview .entete3 > div { text-align: center; min-width: 0; }
+.doc-preview .entete3 .logo { display: flex; justify-content: center; }
+.doc-preview .entete3 .logo img { max-width: 100%; }
+.doc-preview .entete3 .meta { text-align: center; white-space: normal; }
+/* Convocation : colonnes du tableau */
+.conv-cols { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.conv-cols .checkbox-group { margin: 0; cursor: pointer; }

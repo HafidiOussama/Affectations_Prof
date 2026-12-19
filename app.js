@@ -253,6 +253,11 @@ class ApplicationAffectation {
             this.sauverEtablissement();
         });
 
+        // Contenu de la convocation : niveau, session, colonnes du tableau
+        ['convNiveau', 'convDoura', 'convColSalle', 'convColCollegues', 'convocationAvance', 'convocationNote'].forEach(id => {
+            document.getElementById(id).addEventListener('change', () => this.sauverEtablissement());
+        });
+
         // Numérotation des convocations
         ['convocationNumeroter', 'convocationNumeroDebut'].forEach(id => {
             document.getElementById(id).addEventListener('change', () => {
@@ -1164,7 +1169,11 @@ class ApplicationAffectation {
             directeurNom: val('etabDirecteurNom'),
             logo: this.logo || '',                       // image en data URL
             numeroter: !!document.getElementById('convocationNumeroter')?.checked,
-            numeroDebut: val('convocationNumeroDebut')   // prochain numéro de convocation
+            numeroDebut: val('convocationNumeroDebut'),  // prochain numéro de convocation
+            niveau: val('convNiveau'),                   // niveau concerné (ex. الثالثة إعدادي)
+            doura: val('convDoura'),                     // libellé de la session (ex. دورة يناير 2027)
+            colSalle: document.getElementById('convColSalle') ? document.getElementById('convColSalle').checked : true,
+            colCollegues: document.getElementById('convColCollegues') ? document.getElementById('convColCollegues').checked : true
         };
     }
 
@@ -1208,13 +1217,16 @@ class ApplicationAffectation {
             faculty: 'faculty', facultyName: 'facultyName', universityName: 'universityName',
             ecoleName: 'ecoleName', academicYear: 'academicYear', ville: 'etabVille',
             avance: 'convocationAvance', note: 'convocationNote', directeur: 'etabDirecteur',
-            directeurNom: 'etabDirecteurNom', numeroDebut: 'convocationNumeroDebut'
+            directeurNom: 'etabDirecteurNom', numeroDebut: 'convocationNumeroDebut',
+            niveau: 'convNiveau', doura: 'convDoura'
         };
         Object.entries(ids).forEach(([cle, id]) => {
             const el = document.getElementById(id);
             if (el && etab[cle] !== undefined && etab[cle] !== '') el.value = etab[cle];
         });
         if (typeof etab.numeroter === 'boolean') document.getElementById('convocationNumeroter').checked = etab.numeroter;
+        if (typeof etab.colSalle === 'boolean') document.getElementById('convColSalle').checked = etab.colSalle;
+        if (typeof etab.colCollegues === 'boolean') document.getElementById('convColCollegues').checked = etab.colCollegues;
         this.logo = etab.logo || '';
         this.afficherLogo();
         this.majApercuEtablissement();
@@ -1445,6 +1457,7 @@ class ApplicationAffectation {
     // Transforme un document HTML en PDF (application desktop) ou ouvre l'impression (navigateur).
     // Renvoie true si le PDF a été créé / l'impression lancée.
     async imprimerDocument(html, nomFichier, bouton) {
+        html = html.replace('</style>', this.cssEntete() + '</style>');
         if (window.desktop && window.desktop.savePdf) {
             if (bouton) bouton.disabled = true;
             try {
@@ -1472,10 +1485,11 @@ class ApplicationAffectation {
     }
 
     // En-tête officiel commun (convocations et planning) : institution | logo | année + numéro
-    enteteDocument(etab, numero) {
+    enteteDocument(etab, numero, date) {
         const e = t => this.echapper(t);
+        const dateDoc = date === undefined ? this.dateDocument() : date;
         return `
-                <header class="entete">
+                <header class="entete entete3">
                     <div class="inst">
                         <div class="royaume">المملكة المغربية</div>
                         ${etab.faculty ? `<div>${e(etab.faculty)}</div>` : ''}
@@ -1483,12 +1497,32 @@ class ApplicationAffectation {
                         ${etab.universityName ? `<div>${e(etab.universityName)}</div>` : ''}
                         ${etab.ecoleName ? `<div class="ecole">${e(etab.ecoleName)}</div>` : ''}
                     </div>
-                    ${etab.logo ? `<div class="logo"><img src="${etab.logo}" alt=""></div>` : ''}
+                    <div class="logo">${etab.logo ? `<img src="${etab.logo}" alt="">` : ''}</div>
                     <div class="meta">
                         ${etab.academicYear ? `<div><span>السنة الدراسية:</span> <b><bdi dir="ltr">${e(etab.academicYear)}</bdi></b></div>` : ''}
+                        ${dateDoc ? `<div><span>التاريخ:</span> <b><bdi dir="ltr">${e(dateDoc)}</bdi></b></div>` : ''}
                         ${numero !== undefined ? `<div><span>رقم:</span> ${numero}</div>` : ''}
                     </div>
                 </header>`;
+    }
+
+    // Date portée sur les documents : la date choisie pour les convocations, sinon aujourd'hui
+    dateDocument() {
+        const dv = document.getElementById('convocationDate')?.value; // AAAA-MM-JJ
+        if (dv) { const [a, m, j] = dv.split('-'); return `${j}/${m}/${a}`; }
+        return this.dateVersTexte(new Date());
+    }
+
+    // Mise en page de l'en-tête, ajoutée à tous les PDF : trois colonnes de largeur fixe, contenu centré
+    cssEntete() {
+        return `
+    .entete.entete3 { display: grid; grid-template-columns: 38% 24% 38%; align-items: center; justify-content: stretch; gap: 0; }
+    .entete3 > div { text-align: center; min-width: 0; }
+    .entete3 .inst { text-align: center; }
+    .entete3 .logo { display: flex; align-items: center; justify-content: center; padding: 0 2mm; }
+    .entete3 .logo img { max-width: 100%; max-height: 30mm; }
+    .entete3 .meta { text-align: center; direction: rtl; white-space: normal; }
+`;
     }
 
     documentConvocations(pages) {
@@ -1501,6 +1535,8 @@ class ApplicationAffectation {
         let dateEmission = '';
         const dv = document.getElementById('convocationDate').value; // AAAA-MM-JJ
         if (dv) { const [a, m, j] = dv.split('-'); dateEmission = `${j}/${m}/${a}`; }
+        const colSalle = etab.colSalle !== false;
+        const colCollegues = etab.colCollegues !== false;
 
         const infoProf = nom => this.professeurs.find(p => p.nom === nom) || {};
 
@@ -1510,71 +1546,73 @@ class ApplicationAffectation {
             const numero = etab.numeroter ? String(numeroDebut + indexPage).padStart(3, '0') : '';
             // Plus il y a de séances, plus la mise en page se resserre ; au-delà, la suite passe en page 2
             const densite = seances.length > 10 ? ' tres-compact' : (seances.length > 5 ? ' compact' : '');
+            const badgeRes = '<span class="badge-res">احتياطي</span>';
             const lignes = seances.map((s, i) => `
                 <tr>
                     <td class="c">${i + 1}</td>
-                    <td><b>${e(s.matiere)}</b></td>
+                    <td><b>${e(s.matiere)}</b>${!colSalle && s.reserve ? ' ' + badgeRes : ''}</td>
                     <td class="nowrap">${s.jour ? `<span class="jour">${e(s.jour)}</span> ` : ''}${e(s.date)}</td>
                     <td class="c ltr nowrap">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</td>
-                    <td class="c nowrap">${s.reserve ? '<span class="badge-res">احتياطي</span>' : e(s.salle)}</td>
-                    <td class="small">${s.collegues.length ? s.collegues.map(e).join(seances.length > 5 ? '، ' : '<br>') : '—'}</td>
+                    ${colSalle ? `<td class="c nowrap">${s.reserve ? badgeRes : e(s.salle)}</td>` : ''}
+                    ${colCollegues ? `<td class="small">${s.collegues.length ? s.collegues.map(e).join(seances.length > 5 ? '، ' : '<br>') : '—'}</td>` : ''}
                 </tr>`).join('');
+
+            // Largeurs des colonnes selon celles qui sont affichées
+            const cols = [['ر.ت', 5, 'c'], ['المادة', 22, ''], ['التاريخ', 22, ''], ['التوقيت', 15, 'c']];
+            if (colSalle) cols.push(['القاعة', 11, 'c']);
+            if (colCollegues) cols.push(['زملاء الحراسة', 25, '']);
+            const total = cols.reduce((t, c) => t + c[1], 0);
+            const entetes = cols.map(([t, w, c]) => `<th${c ? ` class="${c}"` : ''} style="width:${(w * 100 / total).toFixed(1)}%">${t}</th>`).join('');
 
             const consignes = [
                 Number.isInteger(avance) && avance > 0
-                    ? `المرجو الحضور إلى المؤسسة قبل بداية الامتحان بـ <b>${avance} دقيقة</b> على الأقل.`
-                    : 'المرجو الحضور إلى المؤسسة قبل بداية الامتحان.',
-                'التقيد بالتوقيت المحدد وعدم مغادرة القاعة طيلة مدة الامتحان.',
-                'السهر على تطبيق التعليمات والمذكرات المنظمة لإجراء الامتحانات.'
+                    ? `عليكم الحضور إلى مركز الامتحان <b>${avance} دقيقة</b> قبل موعد إجراء الامتحان حسب التوقيت المحدد أعلاه.`
+                    : 'عليكم الحضور إلى مركز الامتحان قبل موعد إجراء الامتحان حسب التوقيت المحدد أعلاه.',
+                'الالتزام بالجدولة أعلاه.'
             ];
             if (seances.some(s => s.reserve)) {
-                consignes.splice(1, 0, 'بالنسبة للحصص المشار إليها بـ <b>«احتياطي»</b>: المرجو الحضور في الموعد والبقاء رهن إشارة الإدارة طيلة مدة الامتحان.');
+                consignes.push('بالنسبة للحصص المشار إليها بـ <b>«احتياطي»</b>: الحضور في الموعد والبقاء رهن إشارة الإدارة طيلة مدة الامتحان.');
             }
             if (etab.note.trim()) consignes.push(e(etab.note.trim()).replace(/\n/g, '<br>'));
 
+            const qualite = e(etab.directeur || 'المسؤول');
+            const niveau = etab.niveau ? ` لمستوى <b>${e(etab.niveau)}</b>` : '';
+            const doura = etab.doura ? ` – <b>${e(etab.doura)}</b> –` : '';
+            const annee = etab.academicYear ? ` برسم السنة الدراسية <bdi dir="ltr">${e(etab.academicYear)}</bdi>` : '';
+
             return `
             <section class="page${densite}">
-                ${this.enteteDocument(etab, numero ? `<b><bdi dir="ltr">${numero}</bdi></b>` : '............')}
+                ${this.enteteDocument(etab, numero ? `<b><bdi dir="ltr">${numero}</bdi></b>` : '............', dateEmission)}
 
-                <div class="titre">
-                    <h1>استدعاء</h1>
-                    <div class="sous-titre">لحراسة ${e(typeExamen)}</div>
-                </div>
-
-                <div class="destinataire">
-                    <div><span>إلى السيد(ة) الأستاذ(ة):</span> <b class="nom">${e(professeur)}</b></div>
-                    <div class="ligne2">
-                        ${prof.matiere ? `<div><span>مادة التدريس:</span> <b>${e(prof.matiere)}</b></div>` : ''}
-                        ${prof.numero ? `<div><span>رقم التأجير:</span> <b>${e(prof.numero)}</b></div>` : ''}
+                <div class="adresse">
+                    <div class="de">من ${qualite}</div>
+                    <div class="a">إلى</div>
+                    <div class="dest">
+                        <div><span>الأستاذ(ة):</span> <b class="nom">${e(professeur)}</b></div>
+                        <div class="ligne2">
+                            ${prof.numero ? `<div><span>ر.ت:</span> <b>${e(prof.numero)}</b></div>` : ''}
+                            ${prof.matiere ? `<div><span>مادة التدريس:</span> <b>${e(prof.matiere)}</b></div>` : ''}
+                        </div>
                     </div>
                 </div>
 
+                <div class="objet"><span>الموضوع:</span> استدعاء لمراقبة إجراء ${e(typeExamen)}.</div>
+                <div class="salut">سلام تام بوجود مولانا الإمام دام له النصر والتمكين</div>
+
                 <p class="texte">
-                    تحية طيبة، وبعد،<br>
-                    في إطار تنظيم ${e(typeExamen)}${etab.academicYear ? ` برسم السنة الدراسية <bdi dir="ltr">${e(etab.academicYear)}</bdi>` : ''}،
-                    يشرفني أن أطلب منكم المشاركة في عملية الحراسة وفق الجدول التالي:
+                    وبعد، ففي إطار الإجراءات المتعلقة بتنظيم ${e(typeExamen)}${niveau}${doura}${annee}،
+                    وتفعيلا للمقتضيات التنظيمية المرتبطة بتنظيم هذه الامتحانات، وخاصة المقتضيات الواردة بالمقرر الوزاري
+                    والمراسلات الوزارية الواردة في هذا الشأن، يشرفني استدعاؤكم للمشاركة في مراقبة إجراء ${e(typeExamen)}،
+                    وذلك وفق التواريخ والمواقيت المبينة أسفله:
                 </p>
 
                 <table class="seances">
-                    <thead>
-                        <tr>
-                            <th class="c" style="width:5%">ر.ت</th>
-                            <th style="width:21%">المادة</th>
-                            <th style="width:21%">التاريخ</th>
-                            <th class="c" style="width:15%">التوقيت</th>
-                            <th class="c" style="width:11%">القاعة</th>
-                            <th style="width:27%">زملاء الحراسة</th>
-                        </tr>
-                    </thead>
+                    <thead><tr>${entetes}</tr></thead>
                     <tbody>${lignes}</tbody>
                 </table>
 
-                <div class="consignes">
-                    <div class="consignes-titre">توجيهات</div>
-                    <ul>${consignes.map(c => `<li>${c}</li>`).join('')}</ul>
-                </div>
-
-                <p class="texte">وتقبلوا فائق عبارات التقدير والاحترام.</p>
+                <p class="texte">ولي اليقين أنكم ستؤدون هذه المهمة بما تتطلبه من جدية ومسؤولية، وذلك لما عهد فيكم من خدمة صالح الناشئة التعليمية.</p>
+                <p class="texte fin">وتقبلوا فائق التقدير والاحترام، والسلام.</p>
 
                 <footer class="pied">
                     <div class="fait">
@@ -1585,11 +1623,16 @@ class ApplicationAffectation {
                         </div>
                     </div>
                     <div class="signature">
-                        <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
+                        <div class="qualite">${qualite}</div>
                         ${etab.directeurNom ? `<div class="nom-dir">${e(etab.directeurNom)}</div>` : ''}
                         <div class="zone">التوقيع والخاتم</div>
                     </div>
                 </footer>
+
+                <div class="consignes">
+                    <div class="consignes-titre">هام جدا:</div>
+                    <ol>${consignes.map(c => `<li>${c}</li>`).join('')}</ol>
+                </div>
             </section>`;
         };
 
@@ -1628,17 +1671,20 @@ class ApplicationAffectation {
     .entete .logo { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; padding: 0 4mm; }
     .entete .logo img { max-height: 24mm; max-width: 40mm; object-fit: contain; }
 
-    .titre { text-align: center; margin: 9mm 0 6mm; }
-    .titre h1 { font-size: 30pt; color: #14325c; letter-spacing: 1px; line-height: 1.2; }
-    .sous-titre { display: inline-block; margin-top: 2mm; padding: 1mm 7mm; border: 1.5px solid #c9a227;
-                  border-radius: 999px; color: #14325c; font-weight: 600; font-size: 12pt; }
+    .adresse { text-align: center; margin: 5mm 0 3mm; line-height: 1.6; }
+    .adresse .de { font-weight: 700; color: #14325c; font-size: 12.5pt; }
+    .adresse .a { font-weight: 700; color: #14325c; margin: 1mm 0; }
+    .adresse .dest { display: inline-block; text-align: right; background: #f3f6fb; border-right: 4px solid #14325c;
+                     border-radius: 6px; padding: 2.5mm 7mm; min-width: 110mm; }
+    .adresse .dest span { color: #475467; }
+    .adresse .nom { font-size: 14pt; color: #14325c; }
+    .adresse .ligne2 { display: flex; gap: 10mm; font-size: 11pt; }
+    .objet { margin: 3mm 0 1mm; font-weight: 700; color: #14325c; font-size: 13pt; }
+    .objet span { text-decoration: underline; text-underline-offset: 2mm; }
+    .salut { text-align: center; font-weight: 600; margin: 2mm 0; }
 
-    .destinataire { background: #f3f6fb; border-right: 4px solid #14325c; border-radius: 6px; padding: 4mm 6mm; }
-    .destinataire span { color: #475467; }
-    .destinataire .nom { font-size: 15pt; color: #14325c; }
-    .destinataire .ligne2 { display: flex; gap: 12mm; font-size: 11pt; }
-
-    .texte { margin: 5mm 0 3mm; text-align: justify; }
+    .texte { margin: 2mm 0 3mm; text-align: justify; }
+    .texte.fin { text-align: center; margin-top: 1mm; }
 
     table.seances { width: 100%; border-collapse: collapse; font-size: 11pt; margin-bottom: 4mm; }
     .seances th { background: #14325c; color: #fff; font-weight: 600; padding: 2.2mm 3mm; text-align: right;
@@ -1656,9 +1702,9 @@ class ApplicationAffectation {
     .seances thead { display: table-header-group; }
     .seances tr { break-inside: avoid; page-break-inside: avoid; }
     .consignes, .pied { break-inside: avoid; page-break-inside: avoid; }
-    .consignes { border: 1px dashed #98a2b3; border-radius: 6px; padding: 3mm 6mm; font-size: 10.5pt; }
-    .consignes-titre { font-weight: 700; color: #14325c; margin-bottom: 1mm; }
-    .consignes ul { padding-right: 5mm; }
+    .consignes { border: 1.5px solid #14325c; border-radius: 6px; padding: 2mm 6mm; font-size: 10.5pt; margin-top: 4mm; line-height: 1.6; }
+    .consignes-titre { font-weight: 700; color: #b42318; text-decoration: underline; }
+    .consignes ol { padding-right: 6mm; }
 
     .pied { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 10mm; }
     .fait { font-size: 11pt; }
@@ -1666,15 +1712,14 @@ class ApplicationAffectation {
     .accuse .zone { width: 55mm; height: 16mm; border-bottom: 1px dotted #98a2b3; }
     .signature { text-align: center; min-width: 65mm; }
     .signature .qualite { font-weight: 700; color: #14325c; }
-    .signature .nom-dir { font-size: 11pt; }
+    .signature .nom-dir { font-weight: 600; line-height: 1.3; margin-top: 0.5mm; }
     .signature .zone { margin-top: 2mm; height: 30mm; border: 1px solid #d0d5dd; border-radius: 6px;
                        color: #98a2b3; font-size: 9pt; padding-top: 22mm; }
 
     /* 6 à 10 séances */
-    .compact .titre { margin: 5mm 0 4mm; }
-    .compact .titre h1 { font-size: 24pt; }
-    .compact .destinataire { padding: 3mm 5mm; }
-    .compact .texte { margin: 3mm 0 2mm; line-height: 1.6; }
+    .compact .adresse { margin: 3mm 0 2mm; line-height: 1.5; }
+    .compact .adresse .dest { padding: 1.5mm 6mm; }
+    .compact .texte { margin: 1.5mm 0 2mm; line-height: 1.6; }
     .compact table.seances { font-size: 10pt; }
     .compact .seances th, .compact .seances td { padding: 1.4mm 2.5mm; }
     .compact .seances td { line-height: 1.4; }
@@ -1686,12 +1731,11 @@ class ApplicationAffectation {
     .tres-compact .entete { margin-top: 2mm; padding-bottom: 2.5mm; }
     .tres-compact .inst, .tres-compact .meta { font-size: 9pt; line-height: 1.45; }
     .tres-compact .entete .logo img { max-height: 18mm; }
-    .tres-compact .titre { margin: 3mm 0 2.5mm; }
-    .tres-compact .titre h1 { font-size: 20pt; }
-    .tres-compact .sous-titre { font-size: 10.5pt; margin-top: 1mm; }
-    .tres-compact .destinataire { padding: 2mm 5mm; line-height: 1.5; }
-    .tres-compact .destinataire .nom { font-size: 13pt; }
-    .tres-compact .texte { margin: 2mm 0 2mm; font-size: 11pt; line-height: 1.5; }
+    .tres-compact .adresse { margin: 2mm 0 1mm; line-height: 1.4; font-size: 11pt; }
+    .tres-compact .adresse .nom { font-size: 12.5pt; }
+    .tres-compact .objet { font-size: 11.5pt; margin-top: 1.5mm; }
+    .tres-compact .salut { margin: 1mm 0; font-size: 11pt; }
+    .tres-compact .texte { margin: 1mm 0 1.5mm; font-size: 10.5pt; line-height: 1.5; }
     .tres-compact table.seances { font-size: 9.5pt; margin-bottom: 3mm; }
     .tres-compact .seances th, .tres-compact .seances td { padding: 1mm 2mm; line-height: 1.35; }
     .tres-compact .seances .small { font-size: 8.5pt; line-height: 1.3; }
@@ -1820,7 +1864,7 @@ ${pages.map((p, i) => page(p, i)).join('\n')}
                     </div>
                     <div class="signature">
                         <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
-                        ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
+                        ${etab.directeurNom ? `<div class="nom-dir">${e(etab.directeurNom)}</div>` : ''}
                         <div class="zone"></div>
                     </div>
                 </div>
@@ -1878,6 +1922,7 @@ ${pages.map((p, i) => page(p, i)).join('\n')}
     .obs .ligne { border-bottom: 1px dotted #98a2b3; height: 8mm; }
     .signature { text-align: center; min-width: 58mm; font-size: 10pt; }
     .signature .qualite { font-weight: 700; color: #14325c; }
+    .signature .nom-dir { font-weight: 600; line-height: 1.3; margin-top: 0.5mm; }
     .signature .zone { margin-top: 1.5mm; height: 20mm; border: 1px solid #d0d5dd; border-radius: 6px; }
 </style>
 </head>
@@ -1925,8 +1970,8 @@ ${seances.map(page).join('\n')}
         const e = t => this.echapper(t);
         const jours = this.joursPlanning();
         document.getElementById('planningJour').innerHTML =
-            `<option value="tous">جميع الأيام (${jours.length} صفحة)</option>` +
-            jours.map(j => `<option value="${e(j.cle)}">${e(j.jour)} ${e(j.date)} — ${j.seances.length} حصة</option>`).join('');
+            `<option value="tous">جميع الأيام (${jours.reduce((t, j) => t + j.seances.length, 0)} صفحة)</option>` +
+            jours.map(j => `<option value="${e(j.cle)}">${e(j.jour)} ${e(j.date)} — ${j.seances.length} صفحة</option>`).join('');
         this.showModal('planningModal');
     }
 
@@ -1944,7 +1989,7 @@ ${seances.map(page).join('\n')}
         const ok = await this.imprimerDocument(html, nom, document.getElementById('generatePlanningBtn'));
         if (ok) {
             this.closeModal('planningModal');
-            this.toast(`تم حفظ جدول الحراسة (${jours.length} صفحة)`);
+            this.toast(`تم حفظ جدول الحراسة (${jours.reduce((t, j) => t + j.seances.length, 0)} صفحة)`);
         }
     }
 
@@ -1958,45 +2003,44 @@ ${seances.map(page).join('\n')}
         const aujourdhui = this.dateVersTexte(d);
 
         const page = (j) => {
-            const salles = [...new Set(j.seances.flatMap(s => [...s.salles.keys()]))]
-                .sort((a, b) => numSalle(a) - numSalle(b) || String(a).localeCompare(String(b), 'ar'));
-            const entetes = j.seances.map(s => `
-                <th>
-                    <div class="mat">${e(s.matiere)}</div>
-                    <div class="heure"><bdi dir="ltr">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</bdi></div>
-                </th>`).join('');
-            const lignes = salles.map(salle => `
-                <tr>
-                    <td class="salle">${e(salle)}</td>
-                    ${j.seances.map(s => {
-                        const profs = s.salles.get(salle);
-                        return `<td>${profs && profs.length ? profs.map(p => `<span class="nom">${e(p)}</span>`).join('<span class="sep">•</span>') : '<span class="vide">—</span>'}</td>`;
-                    }).join('')}
-                </tr>`).join('');
-            const ligneReserve = opts.reserves && j.seances.some(s => s.reserves.length) ? `
-                <tr class="reserve">
-                    <td class="salle">الاحتياط</td>
-                    ${j.seances.map(s => `<td>${s.reserves.length ? s.reserves.map(p => `<span class="nom">${e(p)}</span>`).join('<span class="sep">•</span>') : '<span class="vide">—</span>'}</td>`).join('')}
-                </tr>` : '';
+            const liste = profs => profs.map(p => `<span class="nom">${e(p)}</span>`).join('<span class="sep">•</span>');
+            const blocs = j.seances.map(s => {
+                const salles = [...s.salles.keys()]
+                    .sort((a, b) => numSalle(a) - numSalle(b) || String(a).localeCompare(String(b), 'ar'));
+                const lignes = salles.map(salle => `
+                    <tr><td class="salle">${e(salle)}</td><td>${liste(s.salles.get(salle))}</td></tr>`).join('');
+                const reserve = opts.reserves && s.reserves.length ? `
+                    <tr class="reserve"><td class="salle">الاحتياط</td><td>${liste(s.reserves)}</td></tr>` : '';
+                return `
+                <div class="bloc">
+                    <div class="bloc-titre">
+                        <span class="mat">${e(s.matiere)}</span>
+                        <span class="heure"><bdi dir="ltr">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</bdi></span>
+                    </div>
+                    <table class="planning">
+                        <thead><tr><th class="col-salle">القاعة</th><th>الأساتذة المكلفون بالحراسة</th></tr></thead>
+                        <tbody>${lignes}${reserve}</tbody>
+                    </table>
+                </div>`;
+            }).join('');
+            const maxSalles = Math.max(...j.seances.map(s => s.salles.size));
 
             return `
-            <section class="page${salles.length > 12 ? ' dense' : ''}">
-                ${this.enteteDocument(etab)}
+            <section class="page${maxSalles > 12 || j.seances.length > 2 ? ' dense' : ''}">
+                ${this.enteteDocument(etab, undefined, aujourdhui)}
                 <div class="titre">
                     <h1>جدول حراسة ${e(typeExamen)}</h1>
                     <div class="jour">${e(j.jour)} <bdi dir="ltr">${e(j.date)}</bdi></div>
                 </div>
-                <table class="planning">
-                    <thead><tr><th class="col-salle">القاعة</th>${entetes}</tr></thead>
-                    <tbody>${lignes}${ligneReserve}</tbody>
-                </table>
+                <div class="blocs${j.seances.length === 1 ? ' un' : ''}">${blocs}</div>
                 <footer class="pied">
                     <div class="note">المرجو من السادة الأساتذة الحضور قبل بداية كل حصة${parseInt(etab.avance, 10) > 0 ? ` بـ ${parseInt(etab.avance, 10)} دقيقة` : ''}.</div>
                     ${opts.signature ? `
                     <div class="signature">
                         <div>${etab.ville ? `حرر بـ ${e(etab.ville)} في ` : 'بتاريخ '}<bdi dir="ltr">${aujourdhui}</bdi></div>
                         <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
-                        ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
+                        ${etab.directeurNom ? `<div class="nom-dir">${e(etab.directeurNom)}</div>` : ''}
+                        <div class="espace-sign"></div>
                     </div>` : ''}
                 </footer>
             </section>`;
@@ -2034,7 +2078,15 @@ ${seances.map(page).join('\n')}
     .planning th { background: #14325c; color: #fff; padding: 1.5mm 2mm; border: 1px solid #14325c; text-align: center; line-height: 1.3; }
     .planning th .mat { font-size: 11pt; font-weight: 700; }
     .planning th .heure { font-size: 9pt; color: #e8d48f; font-weight: 600; }
-    .planning th.col-salle { width: 22mm; }
+    .planning th.col-salle { width: 24mm; }
+    .blocs { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 6mm; align-items: start; }
+    .blocs.un { grid-template-columns: 1fr; }
+    .bloc { break-inside: avoid; page-break-inside: avoid; }
+    .bloc-titre { display: flex; justify-content: space-between; align-items: center; padding: 1.2mm 3mm;
+                  background: #f3f6fb; border: 1px solid #14325c; border-bottom: none; border-radius: 6px 6px 0 0; }
+    .bloc-titre .mat { font-weight: 700; color: #14325c; font-size: 12pt; }
+    .bloc-titre .heure { font-weight: 700; color: #a46200; font-size: 10.5pt; }
+    .bloc .planning th { font-size: 10pt; padding: 1.2mm 2mm; }
     .planning td { border: 1px solid #d0d5dd; padding: 1.3mm 2mm; text-align: center; vertical-align: middle; font-size: 10.5pt; line-height: 1.45; }
     .planning td .nom { white-space: nowrap; }
     .planning td .sep { color: #c9a227; margin: 0 2.5mm; }
@@ -2049,11 +2101,13 @@ ${seances.map(page).join('\n')}
     .pied { margin-top: auto; padding-top: 3mm; display: flex; justify-content: space-between; align-items: flex-start; gap: 10mm; font-size: 9.5pt; }
     .note { color: #475467; }
     .signature { text-align: center; min-width: 60mm; line-height: 1.5; }
-    .signature .qualite { font-weight: 700; color: #14325c; padding-bottom: 12mm; }
+    .signature .qualite { font-weight: 700; color: #14325c; }
+    .signature .nom-dir { font-weight: 600; line-height: 1.3; margin-top: 0.5mm; }
+    .signature .espace-sign { height: 16mm; }
 </style>
 </head>
 <body>
-${jours.map(page).join('\n')}
+${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).join('\n')}
 </body>
 </html>`;
     }
@@ -3971,6 +4025,7 @@ ${jours.map(page).join('\n')}
     .fait { font-size: 10pt; }
     .signature { text-align: center; min-width: 62mm; }
     .signature .qualite { font-weight: 700; color: #14325c; }
+    .signature .nom-dir { font-weight: 600; line-height: 1.3; margin-top: 0.5mm; }
     .signature .zone { margin-top: 1mm; height: 19mm; border: 1px solid #d0d5dd; border-radius: 6px; color: #98a2b3; font-size: 8.5pt; padding-top: 12.5mm; }
 </style>
 </head>
@@ -4007,7 +4062,7 @@ ${jours.map(page).join('\n')}
         <div class="fait">${etab.ville ? `حرر بـ ${e(etab.ville)} في: ` : 'في: '}<bdi dir="ltr">${e(this.dateVersTexte(new Date()))}</bdi></div>
         <div class="signature">
             <div class="qualite">${e(etab.directeur || 'المسؤول')}</div>
-            ${etab.directeurNom ? `<div>${e(etab.directeurNom)}</div>` : ''}
+            ${etab.directeurNom ? `<div class="nom-dir">${e(etab.directeurNom)}</div>` : ''}
             <div class="zone">التوقيع والخاتم</div>
         </div>
     </div>
