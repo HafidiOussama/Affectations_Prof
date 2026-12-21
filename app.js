@@ -1384,6 +1384,21 @@ class ApplicationAffectation {
 `;
     }
 
+    // Fusion des dates : pour chaque ligne, nombre de lignes consécutives du même jour
+    // (0 si la ligne prolonge le groupe précédent) et numéro du groupe (pour l'alternance des couleurs)
+    groupesParDate(liste, cle) {
+        const res = [];
+        let groupe = -1;
+        for (let i = 0; i < liste.length; i++) {
+            const k = cle(liste[i]);
+            if (i > 0 && k && k === cle(liste[i - 1])) { res.push({ span: 0, groupe }); continue; }
+            let n = 1;
+            while (k && i + n < liste.length && cle(liste[i + n]) === k) n++;
+            res.push({ span: n, groupe: ++groupe });
+        }
+        return res;
+    }
+
     documentConvocations(pages) {
         const e = t => this.echapper(t);
         const etab = this.lireEtablissement();
@@ -1409,10 +1424,11 @@ class ApplicationAffectation {
             const nbAutres = colCollegues ? Math.max(0, ...seances.map(s => s.collegues.length)) : 0;
             const rangs = ['الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس'];
             const badgeRes = '<span class="badge-res">احتياطي</span>';
+            const grp = this.groupesParDate(seances, s => s.date ? `${s.jour || ''}|${s.date}` : '');
             const lignes = seances.map((s, i) => `
-                <tr>
+                <tr${grp[i].groupe % 2 ? ' class="alt"' : ''}>
                     <td class="c">${i + 1}</td>
-                    <td class="nowrap">${s.jour ? `<span class="jour">${e(s.jour)}</span> ` : ''}${e(s.date)}</td>
+                    ${grp[i].span ? `<td class="nowrap date-cell"${grp[i].span > 1 ? ` rowspan="${grp[i].span}"` : ''}>${s.jour ? `<span class="jour">${e(s.jour)}</span> ` : ''}${e(s.date)}</td>` : ''}
                     <td><b>${e(s.matiere)}</b>${!colSalle && s.reserve ? ' ' + badgeRes : ''}</td>
                     <td class="c ltr nowrap">${e(s.debut)}${s.fin ? ' - ' + e(s.fin) : ''}</td>
                     ${colSalle ? `<td class="c nowrap">${s.reserve ? badgeRes : e(s.salle)}</td>` : ''}
@@ -1552,7 +1568,8 @@ class ApplicationAffectation {
     .seances th { background: #14325c; color: #fff; font-weight: 600; padding: 2.2mm 3mm; text-align: right;
                   border: 1px solid #14325c; }
     .seances td { padding: 2.2mm 3mm; border: 1px solid #d0d5dd; vertical-align: middle; }
-    .seances tbody tr:nth-child(even) td { background: #f8fafc; }
+    .seances tbody tr.alt td { background: #f8fafc; }
+    .seances td.date-cell { text-align: center; font-weight: 600; }
     .seances .c { text-align: center; }
     .seances .ltr { direction: ltr; }
     .seances .nowrap { white-space: nowrap; }
@@ -1799,9 +1816,11 @@ ${seances.map(page).join('\n')}
     // Jours d'examen avec, pour chacun, ses séances (salles -> surveillants, réserves)
     joursPlanning() {
         const matieres = [...new Set([...this.affectations.map(a => a.matiere), ...(this.reserves || []).map(r => r.matiere)])];
+        // Toutes les salles utilisées : une salle restée sans surveillant doit apparaître (vide) au lieu de disparaître
+        const toutesSalles = [...new Set(this.affectations.map(a => a.salle))];
         const seances = matieres.map(nom => {
             const info = this.infoSeance(nom);
-            const salles = new Map();
+            const salles = new Map(toutesSalles.map(x => [x, []]));
             this.affectations.filter(a => a.matiere === nom).forEach(a => {
                 if (!salles.has(a.salle)) salles.set(a.salle, []);
                 salles.get(a.salle).push(a.professeur);
@@ -1866,11 +1885,17 @@ ${seances.map(page).join('\n')}
 
         const page = (j) => {
             const liste = profs => profs.map(p => `<span class="nom">${e(p)}</span>`).join('<span class="sep">•</span>');
+            // Places restées vides dans la salle (manque de surveillants)
+            const manque = (salle, profs) => {
+                const n = this.besoinSalle(salle) - profs.length;
+                if (n <= 0) return '';
+                return `${profs.length ? '<span class="sep">•</span>' : ''}<span class="manque">${profs.length ? `ينقص ${n}` : 'بدون حراسة'}</span>`;
+            };
             const blocs = j.seances.map(s => {
                 const salles = [...s.salles.keys()]
                     .sort((a, b) => numSalle(a) - numSalle(b) || String(a).localeCompare(String(b), 'ar'));
                 const lignes = salles.map(salle => `
-                    <tr><td class="salle">${e(salle)}</td><td>${liste(s.salles.get(salle))}</td></tr>`).join('');
+                    <tr${s.salles.get(salle).length ? '' : ' class="vide-salle"'}><td class="salle">${e(salle)}</td><td>${liste(s.salles.get(salle))}${manque(salle, s.salles.get(salle))}</td></tr>`).join('');
                 const reserve = opts.reserves && s.reserves.length ? `
                     <tr class="reserve"><td class="salle">الاحتياط</td><td>${liste(s.reserves)}</td></tr>` : '';
                 return `
@@ -1960,6 +1985,8 @@ ${seances.map(page).join('\n')}
     .dense .planning td { padding: 0.8mm 2mm; font-size: 9.5pt; line-height: 1.35; }
     .dense .titre { margin: 2mm 0 1.5mm; }
     .vide { color: #c0c6d0; }
+    .planning .manque { color: #b42318; font-weight: 700; }
+    .planning tr.vide-salle td { background: #fef3f2 !important; }
     .pied { margin-top: auto; padding-top: 3mm; display: flex; justify-content: space-between; align-items: flex-start; gap: 10mm; font-size: 9.5pt; }
     .note { color: #475467; }
     .signature { text-align: center; min-width: 60mm; line-height: 1.5; }
@@ -3119,6 +3146,42 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
             });
         }
 
+        // Capacité de chaque journée : combien de séances un même prof peut prendre ce jour-là
+        // (séances qui se chevauchent ; قيد 5 = pas deux séances collées ; maximum par jour)
+        const pasCollees = document.getElementById('constraint5')?.checked;
+        const joursCap = new Map();
+        matieres.forEach(m => {
+            if (!m.date) return;
+            const k = this.normaliserDate(m.date);
+            if (!joursCap.has(k)) joursCap.set(k, { date: m.date, liste: [] });
+            joursCap.get(k).liste.push(m);
+        });
+        joursCap.forEach(({ date, liste }) => {
+            if (liste.length < 2) return;
+            liste.sort((a, b) => (this.minutes(a.heure_debut) ?? 0) - (this.minutes(b.heure_debut) ?? 0));
+            // Nombre maximal de séances compatibles entre elles pour un même prof (choix glouton par heure)
+            let n = 0, derniere = null;
+            liste.forEach(m => {
+                if (derniere) {
+                    const pause = (this.minutes(m.heure_debut) ?? 0) - (this.minutes(derniere.heure_fin) ?? 0);
+                    if (pause < 0 || (pasCollees && pause < 30)) return;
+                }
+                n++; derniere = m;
+            });
+            // Si seul le maximum par jour limite, l'avertissement ci-dessus suffit
+            if (n >= (max > 0 ? Math.min(max, liste.length) : liste.length)) return;
+            if (max > 0) n = Math.min(n, max);
+            const besoin = liste.length * (parSeance + nbRes);
+            const capacite = actifs.length * n;
+            if (capacite < besoin) {
+                const causes = [];
+                if (pasCollees) causes.push('«تجنب حصتين متتاليتين»');
+                else causes.push('تداخل التوقيت بين الحصص');
+                if (max > 0) causes.push(`الحد الأقصى (${max} في اليوم)`);
+                avertissements.push({ texte: `يوم ${date}: ${liste.length} حصص، وكل أستاذ يمكنه حراسة ${n} فقط بسبب ${causes.join(' و')}. يلزم ${besoin} خانة والمتاح ${capacite} فقط: ستبقى ${besoin - capacite} خانة فارغة تقريبا. ألغِ أحد هذه القيود أو أضف أساتذة.`, onglet: 'parametres' });
+            }
+        });
+
         const etab = this.lireEtablissement();
         if (!etab.ecoleName || !etab.academicYear) {
             avertissements.push({ texte: 'معلومات المؤسسة غير مكتملة: ستظهر ناقصة في الاستدعاءات والوثائق.', onglet: 'etablissement' });
@@ -3264,7 +3327,6 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
 
         const pasPropreMatiere = document.getElementById('constraint1').checked;
         const pasMemeSalle    = document.getElementById('constraint2').checked;
-        const pasMemeGroupe   = document.getElementById('constraint3').checked;
 
         matieres.forEach(matiere => {
             const demiJournee = `${matiere.date}-${matiere.periode}`;
@@ -3300,9 +3362,6 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                 }
                 if (pasPropreMatiere && profMatiere === matiere.nom) {
                     raisons.push('يدرّس هذه المادة (قيد 1)');
-                }
-                if (pasMemeGroupe && hist && hist.creneaux.has(demiJournee)) {
-                    raisons.push('موزع في نفس الفترة على مادة أخرى (قيد 3)');
                 }
                 if (pasMemeSalle && hist && hist.salles.size >= this.salles.length) {
                     raisons.push('استنفد جميع القاعات (قيد 2)');
@@ -3341,7 +3400,7 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         
         if (pasPropreMatiere && profMatiere === matiere) return false;
         if (pasMemeSalle && historique[profId] && historique[profId].salles.has(salle)) return false;
-        if (pasMemeGroupe && historique[profId] && historique[profId].creneaux.has(demiJournee)) return false;
+        if (pasMemeGroupe && this.dejaEnsemble(profId, matiere, salle, affectationsExistantes)) return false;
         if (this.raisonsRegles(prof, matiere, affectationsExistantes, []).length) return false;
 
         return true;
@@ -3459,6 +3518,28 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         return pause < 30;
     }
 
+    // Deux séances le même jour dont les horaires se chevauchent (un prof ne peut pas être aux deux)
+    seancesChevauchent(nom1, nom2) {
+        const a = this.infoSeance(nom1), b = this.infoSeance(nom2);
+        if (!a.date || this.normaliserDate(a.date) !== this.normaliserDate(b.date)) return false;
+        const d1 = this.minutes(a.debut), f1 = this.minutes(a.fin), d2 = this.minutes(b.debut), f2 = this.minutes(b.fin);
+        if ([d1, f1, d2, f2].includes(null)) return false;
+        return d1 < f2 && d2 < f1;
+    }
+
+    // قيد 3 : collègue de la salle avec qui ce prof a déjà surveillé dans une autre séance (null si aucun)
+    dejaEnsemble(nomProf, nomMatiere, salle, affectations, compte = () => true) {
+        const collegues = affectations
+            .filter(a => compte(a) && a.matiere === nomMatiere && a.salle === salle && a.professeur !== nomProf)
+            .map(a => a.professeur);
+        if (!collegues.length) return null;
+        const places = new Set(affectations
+            .filter(a => compte(a) && a.professeur === nomProf && a.matiere !== nomMatiere)
+            .map(a => a.matiere + '|' + a.salle));
+        return collegues.find(c => affectations.some(a => compte(a) && a.professeur === c &&
+            a.matiere !== nomMatiere && places.has(a.matiere + '|' + a.salle))) || null;
+    }
+
     // Règles propres au professeur (exemption, maximum par jour, séances collées).
     // Les surveillances ET les réserves comptent. Liste vide = rien ne s'y oppose.
     raisonsRegles(prof, nomMatiere, affectations, reserves, compte = () => true) {
@@ -3477,7 +3558,9 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         if (max > 0 && memeJour.length >= max) {
             raisons.push(`بلغ الحد الأقصى (${max}) في هذا اليوم`);
         }
-        if (document.getElementById('constraint5')?.checked && memeJour.some(m => this.seancesCollees(m, nomMatiere))) {
+        if (memeJour.some(m => this.seancesChevauchent(m, nomMatiere))) {
+            raisons.push('يحرس حصة أخرى في نفس التوقيت');
+        } else if (document.getElementById('constraint5')?.checked && memeJour.some(m => this.seancesCollees(m, nomMatiere))) {
             raisons.push('حصة متتالية بدون استراحة');
         }
         return raisons;
@@ -3530,9 +3613,13 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
             raisons.push('يدرّس هذه المادة');
         }
         // Une réserve doit toujours être libre sur toute la demi-journée
-        if ((document.getElementById('constraint3')?.checked || !salle) &&
+        if (!salle &&
             [...affectations, ...reserves].some(a => compte(a) && a.professeur === nomProf && a.matiere !== nomMatiere && memeDemiJournee(a))) {
             raisons.push('مشغول بمادة أخرى في نفس الفترة');
+        }
+        if (salle && document.getElementById('constraint3')?.checked) {
+            const c = this.dejaEnsemble(nomProf, nomMatiere, salle, affectations, compte);
+            if (c) raisons.push(`سبق أن حرس مع ${c}`);
         }
         if (salle && document.getElementById('constraint2')?.checked &&
             affectations.some(a => compte(a) && a.professeur === nomProf && a.salle === salle && a.matiere !== nomMatiere)) {
@@ -4701,6 +4788,7 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         const typeExamen = this.type_examen || 'الامتحان';
         const heure = m => `<span class="ltr">${e(m.debut)}${m.fin ? ' - ' + e(m.fin) : ''}</span>`;
 
+        const grpResume = this.groupesParDate(matieres, m => m.date ? `${m.jour || ''}|${m.date}` : '');
         const pageResume = () => `
             <section class="page">
                 ${this.enteteDocument(etab)}
@@ -4711,11 +4799,11 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                     <div><b>${this.affectations.length}</b><span>حراسة</span></div>
                     ${opts.reserves ? `<div><b>${(this.reserves || []).length}</b><span>احتياط</span></div>` : ''}
                 </div>
-                <table class="tab">
+                <table class="tab resume">
                     <thead><tr><th class="c">ر.ت</th><th>التاريخ</th><th>المادة</th><th class="c">التوقيت</th>
                         <th class="c">القاعات</th><th class="c">الحراس</th>${opts.reserves ? '<th class="c">الاحتياط</th>' : ''}<th class="c">غير الموزعين</th></tr></thead>
-                    <tbody>${matieres.map((m, i) => `<tr>
-                        <td class="c">${i + 1}</td><td class="nw">${e(m.jour)} <bdi dir="ltr">${e(m.date)}</bdi></td><td><b>${e(m.nom)}</b></td>
+                    <tbody>${matieres.map((m, i) => `<tr${grpResume[i].groupe % 2 ? ' class="alt"' : ''}>
+                        <td class="c">${i + 1}</td>${grpResume[i].span ? `<td class="nw date-cell"${grpResume[i].span > 1 ? ` rowspan="${grpResume[i].span}"` : ''}>${e(m.jour)} <bdi dir="ltr">${e(m.date)}</bdi></td>` : ''}<td><b>${e(m.nom)}</b></td>
                         <td class="c nw">${heure(m)}</td><td class="c">${m.salles.length}</td><td class="c">${m.nbSurveillants}</td>
                         ${opts.reserves ? `<td class="c">${m.reserves.length}</td>` : ''}<td class="c">${m.nonAffectes.length}</td></tr>`).join('')}
                     </tbody>
@@ -4818,6 +4906,9 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
     .compact .titre { margin: 3mm 0 2.5mm; }
     .compact h2.sous { margin: 3mm 0 1.5mm; }
     .tab tbody tr:nth-child(even) td { background: #f8fafc; }
+    .tab.resume tbody tr td { background: #fff; }
+    .tab.resume tbody tr.alt td { background: #f8fafc; }
+    .tab td.date-cell { text-align: center; font-weight: 600; }
     .tab tr { page-break-inside: avoid; }
     .tab .c, .tab th.c { text-align: center; }
     .tab td.salle { font-weight: 700; color: #14325c; background: #eef3fb !important; }
