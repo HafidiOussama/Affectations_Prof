@@ -1424,7 +1424,7 @@ class ApplicationAffectation {
             const nbAutres = colCollegues ? Math.max(0, ...seances.map(s => s.collegues.length)) : 0;
             const rangs = ['الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس'];
             const badgeRes = '<span class="badge-res">احتياطي</span>';
-            const grp = this.groupesParDate(seances, s => s.date ? `${s.jour || ''}|${s.date}` : '');
+            const grp = this.groupesParDate(seances, s => this.normaliserDate(s.date));
             const lignes = seances.map((s, i) => `
                 <tr${grp[i].groupe % 2 ? ' class="alt"' : ''}>
                     <td class="c">${i + 1}</td>
@@ -3295,6 +3295,13 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                     }
                 }
             });
+
+            // Places restées vides : on déplace des collègues d'une salle à l'autre pour les remplir
+            this.salles.forEach(salle => {
+                const occupees = () => affectations.filter(a => a.matiere === matiere.nom && a.salle === salle).length;
+                while (occupees() < this.besoinSalle(salle) &&
+                       this.comblerPlace(salle, matiere, affectations, historiqueProfs, charge)) { /* place suivante */ }
+            });
         });
 
         // ── Surveillants de réserve pour chaque séance ──
@@ -3378,6 +3385,49 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         });
 
         return affectations;
+    }
+
+    // Remplit une place vide de la salle en respectant toutes les règles : avec un prof libre, sinon en y
+    // déplaçant un surveillant d'une autre salle, dont la place est comblée à son tour (2 déplacements au plus).
+    // Retourne false, sans rien changer, si c'est impossible.
+    comblerPlace(salle, matiere, affectations, historique, charge, vues = [salle]) {
+        const demiJournee = `${matiere.date}-${matiere.periode}`;
+        const valide = prof => this.estProfesseurValide(prof, salle, demiJournee, matiere.nom, affectations, historique);
+
+        const libre = this.professeurs.filter(valide)
+            .sort((a, b) => (charge[a.nom] || 0) - (charge[b.nom] || 0))[0];
+        if (libre) {
+            const h = historique[libre.nom] ||
+                (historique[libre.nom] = { salles: new Set(), matieres: new Set(), creneaux: new Set() });
+            h.salles.add(salle);
+            h.matieres.add(matiere.nom);
+            h.creneaux.add(demiJournee);
+            affectations.push({
+                matiere: matiere.nom,
+                date_heure: `${matiere.date} ${matiere.heure_debut}-${matiere.heure_fin}`,
+                salle, professeur: libre.nom, periode: matiere.periode
+            });
+            charge[libre.nom] = (charge[libre.nom] || 0) + 1;
+            return true;
+        }
+        if (vues.length > 2) return false;
+
+        for (const a of affectations.filter(x => x.matiere === matiere.nom && !vues.includes(x.salle))) {
+            const prof = this.professeurs.find(p => p.nom === a.professeur);
+            const i = affectations.indexOf(a);
+            affectations.splice(i, 1);
+            const possible = prof && valide(prof);
+            affectations.splice(i, 0, a);
+            if (!possible) continue;
+
+            const ancienne = a.salle, sallesProf = historique[prof.nom].salles;
+            historique[prof.nom].salles = new Set([...sallesProf].filter(x => x !== ancienne)).add(salle);
+            a.salle = salle;
+            if (this.comblerPlace(ancienne, matiere, affectations, historique, charge, [...vues, ancienne])) return true;
+            a.salle = ancienne;
+            historique[prof.nom].salles = sallesProf;
+        }
+        return false;
     }
 
     estProfesseurValide(prof, salle, demiJournee, matiere, affectationsExistantes, historique) {
@@ -4499,9 +4549,18 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
                 .sort((a, b) => numSalle(a[0]) - numSalle(b[0]) || String(a[0]).localeCompare(String(b[0]), 'ar'))
                 .map(([salle, profs]) => ({ salle, profs }));
             const reserves = (this.reserves || []).filter(r => r.matiere === nom).map(r => r.professeur);
+            // Salles où il manque un surveillant : un prof non affecté y est bloqué par une règle, pas « en trop »
+            const incompletes = [...new Set(this.affectations.map(a => a.salle))]
+                .filter(x => (parSalle.get(x) || []).length < this.besoinSalle(x));
             const nonAffectes = this.obtenirProfsNonAffectesParMatiere(nom)
                 .map(p => {
-                    const raisons = this.raisonsIndisponibilite(p.nom, nom, null);
+                    let raisons = this.raisonsIndisponibilite(p.nom, nom, null);
+                    if (!raisons.length) {
+                        raisons = incompletes.flatMap(x => {
+                            const r = this.raisonsIndisponibilite(p.nom, nom, x);
+                            return r.length ? [`${x}: ${r.join('، ')}`] : [];
+                        });
+                    }
                     return {
                         nom: p.nom, matiere: p.matiere || '', numero: p.numero || '',
                         raison: raisons.length ? raisons.join('، ') : 'متاح (لم يُحتج إليه)'
@@ -4788,7 +4847,7 @@ ${jours.flatMap(j => j.seances.map(s => ({ ...j, seances: [s] }))).map(page).joi
         const typeExamen = this.type_examen || 'الامتحان';
         const heure = m => `<span class="ltr">${e(m.debut)}${m.fin ? ' - ' + e(m.fin) : ''}</span>`;
 
-        const grpResume = this.groupesParDate(matieres, m => m.date ? `${m.jour || ''}|${m.date}` : '');
+        const grpResume = this.groupesParDate(matieres, m => this.normaliserDate(m.date));
         const pageResume = () => `
             <section class="page">
                 ${this.enteteDocument(etab)}
